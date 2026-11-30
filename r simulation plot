@@ -1,0 +1,161 @@
+# How many units need to be sampled to achieve a given level of reliability?
+# (formula only, for a non-technical audience)
+#
+# Hit rate for one mix: p = 2 * Phi( margin / sigma * sqrt( n (N-1) / (N-n) ) ) - 1
+# "Mean case" = average of p over all population mixes (p0, p1, p2).
+
+library(ggplot2)
+library(scales)
+library(gridExtra)   # stacks the two plots
+
+# ---- inputs ----
+N              <- 1000000                          # population size: answers in the month
+n_values       <- 10:1000                          # sample sizes to plot
+margins        <- c(0.05, 0.10, 0.15, 0.20, 0.25)  # one line per allowed difference (+/- points)
+target         <- 0.95                             # reliability goal (dashed line)
+
+# where each "n = ..." label sits: dx = shift right (in n) from its dot, y = height of the label
+label_pos <- data.frame(margin = c(0.05, 0.10, 0.15, 0.20, 0.25),
+                        dx     = c(  55,   50,   80,   30,  -25),
+                        y      = c(0.88, 0.88, 1.035, 1.06, 1.06))   # green sits a bit lower
+
+example_average <- 1.0   # bottom panel: the average the allowed ranges are drawn around
+
+# ---- 1) every population mix (p0, p1, p2) in steps of 0.01 ----
+mixes <- expand.grid(p0 = seq(0, 1, by = 0.01),
+                     p1 = seq(0, 1, by = 0.01))
+mixes <- mixes[mixes$p0 + mixes$p1 <= 1 + 1e-9, ]
+mixes$p2 <- pmax(1 - mixes$p0 - mixes$p1, 0)
+mixes$k0 <- round(N * mixes$p0)
+mixes$k1 <- round(N * mixes$p1)
+mixes$k2 <- N - mixes$k0 - mixes$k1
+mixes$pop_mean <- (0 * mixes$k0 + 1 * mixes$k1 + 2 * mixes$k2) / N
+mixes$sigma    <- sqrt(pmax((1 * mixes$k1 + 4 * mixes$k2) / N - mixes$pop_mean^2, 0))
+
+# ---- 2) the formula: average hit rate over all mixes, for one n and one margin ----
+mean_hit <- function(n, margin) {
+    mean(2 * pnorm(margin / mixes$sigma * sqrt(n * (N - 1) / (N - n))) - 1)
+}
+
+# ---- 3) the curves ----
+curve <- expand.grid(n = n_values, margin = margins)
+curve$hit <- NA
+for (i in 1:nrow(curve)) curve$hit[i] <- mean_hit(curve$n[i], curve$margin[i])
+
+# ---- 4) the dots: smallest n that reaches the target, per margin ----
+dots <- data.frame()
+for (m in margins) {
+    d <- curve[curve$margin == m, ]
+    dots <- rbind(dots, d[which(d$hit >= target)[1], ])
+}
+dots <- dots[!is.na(dots$n), ]
+dots <- dots[order(dots$margin), ]
+dots$hit <- target   # put the dot exactly on the dashed line
+
+cat("Smallest sample size that reaches", percent(target), "on average:\n")
+print(data.frame(margin = paste0("+/- ", dots$margin), n = dots$n), row.names = FALSE)
+
+# label positions
+dots <- merge(dots, label_pos, by = "margin")
+dots$label_x <- dots$n + dots$dx
+
+# ---- 5) subtitle: compare the widest and the tightest allowed difference ----
+d_wide  <- dots[which.max(dots$margin), ]   # orange line
+d_tight <- dots[which.min(dots$margin), ]   # red line
+
+subtitle_text <- paste0(
+    "To be within ± ", format(d_wide$margin, nsmall = 2), " points of the true monthly average ",
+    percent(target), " of the time, a sample of ", d_wide$n, " answers is enough.\n",
+    "To be within ± ", format(d_tight$margin, nsmall = 2), " points with the same confidence, ",
+    "we need ", d_tight$n, " answers.\n",
+    "Each line shows a different allowed difference. The dots mark the smallest sample size that ",
+    "reaches our ", percent(target), " goal, shown by the dashed line."
+)
+
+# ---- 6) labels and colors ----
+margin_label <- function(m) paste0("± ", format(m, nsmall = 2), " points")
+curve$Margin <- factor(margin_label(curve$margin), levels = margin_label(margins))
+dots$Margin  <- factor(margin_label(dots$margin),  levels = margin_label(margins))
+
+ink      <- "#191919"
+ink_soft <- "#666666"
+
+clean_theme <- theme_minimal(base_size = 13) +
+    theme(
+        plot.title.position   = "plot",
+        plot.caption.position = "plot",
+        plot.title       = element_text(face = "bold", colour = ink, size = 16),
+        plot.subtitle    = element_text(colour = ink_soft, size = 11.5, lineheight = 1.2,
+                                        margin = margin(b = 12)),
+        plot.caption     = element_text(colour = ink_soft, size = 9, hjust = 0,
+                                        margin = margin(t = 12)),
+        axis.title       = element_text(colour = ink_soft, size = 11.5),
+        axis.title.x     = element_text(margin = margin(t = 8)),
+        axis.title.y     = element_text(margin = margin(r = 8)),
+        axis.text        = element_text(colour = ink_soft),
+        legend.position  = "top",
+        legend.justification = "left",
+        legend.title     = element_text(colour = ink, face = "bold", size = 11),
+        legend.text      = element_text(colour = ink, size = 10.5),
+        panel.grid.minor = element_blank(),
+        panel.grid.major = element_line(colour = "#e6e6e6", linewidth = 0.3),
+        plot.margin      = margin(15, 20, 10, 15)
+    )
+
+# ---- 7) the main plot ----
+p <- ggplot(curve, aes(x = n, y = hit, colour = Margin)) +
+    geom_hline(yintercept = target, linetype = "dashed", colour = ink_soft, linewidth = 0.4) +
+    geom_line(linewidth = 1) +
+    geom_segment(data = dots, aes(x = n, y = hit, xend = label_x, yend = y),
+                 colour = ink_soft, linewidth = 0.3, show.legend = FALSE) +
+    geom_point(data = dots, size = 3) +
+    geom_label(data = dots, aes(x = label_x, y = y, label = paste0("n = ", n)),
+               colour = ink, fill = "white", size = 3.8, label.size = 0.25,
+               show.legend = FALSE) +
+    expand_limits(y = 1.08) +   # room for the labels above 100%
+    scale_colour_brewer(palette = "Set1") +
+    scale_x_continuous(breaks = seq(0, max(n_values), by = 100), labels = comma) +
+    scale_y_continuous(labels = percent_format(accuracy = 1),
+                       breaks = sort(c(seq(0, 1, by = 0.1), target))) +   # adds 95% at the dashed line
+    labs(
+        title    = "How many units need to be sampled to achieve a given level of reliability?",
+        subtitle = subtitle_text,
+        x        = "Number of answers sampled (n)",
+        y        = "Chance the sample average is close enough",
+        colour   = "Allowed difference"
+    ) +
+    clean_theme
+
+# ---- 8) small plot: how big is each allowed difference on the 0 to 2 scale? ----
+band <- data.frame(margin = margins)
+band$Margin <- factor(margin_label(band$margin), levels = margin_label(margins))
+band$lo <- example_average - band$margin
+band$hi <- example_average + band$margin
+# y-axis text: "± 0.25 points  (25% of the scale)" -- the range 2m out of a 0-2 scale is m * 100%
+band_labels <- setNames(paste0(margin_label(band$margin), "  (", percent(band$margin, accuracy = 1),
+                               " of the scale)"),
+                        levels(band$Margin))
+
+p2 <- ggplot(band, aes(y = Margin)) +
+    geom_segment(aes(x = 0, xend = 2, yend = Margin), colour = "#ececec", linewidth = 7) +   # full 0-2 scale
+    geom_segment(aes(x = lo, xend = hi, yend = Margin, colour = Margin), linewidth = 7) +   # allowed range
+    geom_point(aes(x = example_average), colour = ink, size = 2) +                        # the average
+    scale_colour_brewer(palette = "Set1", guide = "none") +
+    scale_y_discrete(limits = rev(levels(band$Margin)), labels = band_labels) +
+    scale_x_continuous(limits = c(0, 2), breaks = seq(0, 2, by = 0.25)) +
+    labs(
+        title    = "How big is each allowed difference on the 0 to 2 score scale?",
+        subtitle = paste0("Each bar shows the range counted as \"close enough\" around an example monthly ",
+                          "average of ", format(example_average, nsmall = 1),
+                          ". The grey track is the full scale."),
+        x        = "Score",
+        y        = NULL,
+        caption  = paste0("Averaged over every possible mix of 0, 1 and 2 scores, for a month of ",
+                          format(N, big.mark = ","), " answers. Based on a standard statistical formula.")
+    ) +
+    clean_theme +
+    theme(panel.grid.major.y = element_blank(),
+          axis.text.y        = element_text(colour = ink, size = 10.5))
+
+# ---- 9) stack them and show ----
+grid.arrange(p, p2, ncol = 2, heights = c(3, 1.3))
