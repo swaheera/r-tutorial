@@ -1,0 +1,60 @@
+# How good is a specific sample size n?
+# For every population mix (p0, p1, p2), draw R samples of n answers and record how often
+# the sample mean is within the margin of the population mean (the "hit rate").
+# Then report the average, best and worst hit rate over all mixes, and how long it took.
+
+# ---- inputs ----
+N      <- 1000000   # population size: answers in the month
+margin <- 0.1       # +/- points
+n      <- 202       # sample size to check
+R      <- 2000      # simulated samples per population mix
+
+set.seed(1)
+start_time <- Sys.time()
+
+# ---- 1) every population mix (p0, p1, p2) in steps of 0.01 ----
+# p0, p1, p2 = share of the population scored 0, 1, 2
+# k0, k1, k2 = number of answers in the population scored 0, 1, 2
+mixes <- expand.grid(p0 = seq(0, 1, by = 0.01),
+                     p1 = seq(0, 1, by = 0.01))
+mixes <- mixes[mixes$p0 + mixes$p1 <= 1 + 1e-9, ]
+mixes$p2 <- pmax(1 - mixes$p0 - mixes$p1, 0)
+mixes$k0 <- round(N * mixes$p0)
+mixes$k1 <- round(N * mixes$p1)
+mixes$k2 <- N - mixes$k0 - mixes$k1
+mixes$pop_mean <- (0 * mixes$k0 + 1 * mixes$k1 + 2 * mixes$k2) / N   # population mean (the truth)
+
+cat("Number of population mixes:", nrow(mixes), "\n")
+
+# ---- 2) hit rate for ONE population mix ----
+# One sample = n different answers picked at random from the population.
+# rhyper gives how many 0s, 1s and 2s each of the R samples gets.
+hit_rate_fun <- function(k0, k1, k2, pop_mean) {
+  x0 <- rhyper(R, k0, k1 + k2, n)          # number of 0s in each sample
+  x1 <- rhyper(R, k1, k2, n - x0)          # number of 1s in each sample
+  x2 <- n - x0 - x1                        # number of 2s in each sample
+
+  sample_mean <- (0 * x0 + 1 * x1 + 2 * x2) / n
+  mean(abs(sample_mean - pop_mean) <= margin + 1e-9)   # share of samples within the margin
+}
+
+# ---- 3) apply it to every population mix ----
+mixes$hit_rate <- NA
+for (i in 1:nrow(mixes)) {
+  mixes$hit_rate[i] <- hit_rate_fun(mixes$k0[i], mixes$k1[i], mixes$k2[i], mixes$pop_mean[i])
+}
+
+# ---- 4) results ----
+worst <- mixes[which.min(mixes$hit_rate), ]
+best  <- mixes[which.max(mixes$hit_rate), ]
+
+cat("\nN =", format(N, big.mark = ","), "| n =", n, "| margin = +/-", margin, "| R =", R, "\n")
+cat("Average hit rate:", round(mean(mixes$hit_rate), 4), "\n")
+cat("Worst hit rate:  ", round(worst$hit_rate, 4),
+    " at (p0, p1, p2) = (", worst$p0, ",", worst$p1, ",", worst$p2, ")\n")
+cat("Best hit rate:   ", round(best$hit_rate, 4),
+    " at (p0, p1, p2) = (", best$p0, ",", best$p1, ",", best$p2, ")\n")
+
+# ---- 5) time ----
+end_time <- Sys.time()
+cat("\nTime taken:", round(as.numeric(difftime(end_time, start_time, units = "secs")), 1), "seconds\n")
