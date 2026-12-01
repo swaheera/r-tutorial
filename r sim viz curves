@@ -1,0 +1,123 @@
+# How many units need to be sampled to achieve a given level of reliability?
+# Worst-case curve graph from the formula (no simulation)
+#
+# Hit rate for one mix:  p = 2 * Phi( margin / sigma * sqrt( n (N-1) / (N-n) ) ) - 1
+#
+# Scores are 0, 1 or 2, so the population spread (sigma) can never be larger
+# than 1. That maximum happens when answers split evenly between 0s and 2s.
+# A bigger sigma always means a lower hit rate, so plugging in sigma = 1 gives
+# the WORST case: every other mix of 0, 1 and 2 scores does at least this well.
+#
+# Worst-case hit rate:   p = 2 * Phi( margin * sqrt( n (N-1) / (N-n) ) ) - 1
+
+library(ggplot2)
+library(scales)
+
+# ---- inputs ----
+N         <- 1000000                          # population size: answers in the month
+n_values  <- 10:1600                          # sample sizes to plot (must reach the tightest margin's n)
+margins   <- c(0.05, 0.10, 0.15, 0.20, 0.25)  # one line per allowed difference (+/- points)
+target    <- 0.95                             # reliability goal (dashed line)
+sigma_max <- 1                                # largest possible spread for scores 0, 1, 2
+
+# where each "n = ..." label sits: dx = shift right (in n) from its dot, y = height of the label
+# (labels sit above 100%, where no curve can reach, so they only need to avoid each other)
+label_pos <- data.frame(margin = c(0.05, 0.10, 0.15, 0.20, 0.25),
+                        dx     = c( -60,   40,   70,   50,    8),
+                        y      = c(1.035, 1.035, 1.035, 1.075, 1.035))
+
+# ---- 1) the formula: worst-case hit rate ----
+worst_hit <- function(n, margin) {
+    2 * pnorm(margin / sigma_max * sqrt(n * (N - 1) / (N - n))) - 1
+}
+
+# ---- 2) the curves ----
+curve <- expand.grid(n = n_values, margin = margins)
+curve$hit <- worst_hit(curve$n, curve$margin)   # vectorised, no loop needed
+
+# ---- 3) the dots: smallest n that reaches the target, per margin ----
+dots <- do.call(rbind, lapply(split(curve, curve$margin),
+                              function(d) d[which(d$hit >= target)[1], ]))
+
+if (anyNA(dots$n)) {
+    stop("Some margins never reach the target within n_values: increase max(n_values).")
+}
+
+dots$hit <- target   # put the dot exactly on the dashed line
+
+cat("Smallest sample size that reaches", percent(target), "in the worst case:\n")
+print(dots[, c("margin", "n")], row.names = FALSE)
+
+dots <- merge(dots, label_pos, by = "margin")
+dots$label_x <- dots$n + dots$dx
+
+# ---- 4) subtitle: compare the widest and the tightest allowed difference ----
+d_wide  <- dots[which.max(dots$margin), ]   # widest allowed difference
+d_tight <- dots[which.min(dots$margin), ]   # tightest allowed difference
+
+subtitle_text <- paste0(
+    "To be within ± ", format(d_wide$margin, nsmall = 2), " points of the true monthly average at least ",
+    percent(target), " of the time, a sample of ", comma(d_wide$n), " answers is enough.\n",
+    "To be within ± ", format(d_tight$margin, nsmall = 2), " points with the same confidence, ",
+    "we need ", comma(d_tight$n), " answers.\n",
+    "This holds for any mix of 0, 1 and 2 scores. Each line shows a different allowed difference;\n",
+    "the dots mark the smallest sample size that reaches our ", percent(target),
+    " goal, shown by the dashed line."
+)
+
+# ---- 5) the plot ----
+margin_label <- function(m) paste0("± ", format(m, nsmall = 2), " points")
+curve$Margin <- factor(margin_label(curve$margin), levels = margin_label(margins))
+dots$Margin  <- factor(margin_label(dots$margin),  levels = margin_label(margins))
+
+ink      <- "#191919"
+ink_soft <- "#666666"
+
+p <- ggplot(curve, aes(x = n, y = hit, colour = Margin)) +
+    geom_hline(yintercept = target, linetype = "dashed", colour = ink_soft, linewidth = 0.4) +
+    geom_line(linewidth = 1) +
+    geom_segment(data = dots, aes(x = n, y = hit, xend = label_x, yend = y),
+                 colour = ink_soft, linewidth = 0.3, show.legend = FALSE) +
+    geom_point(data = dots, size = 3) +
+    geom_label(data = dots, aes(x = label_x, y = y, label = paste0("n = ", comma(n))),
+               colour = ink, fill = "white", size = 3.8, label.size = 0.25,
+               show.legend = FALSE) +
+    expand_limits(y = 1.10) +   # room for the labels above 100%
+    scale_colour_brewer(palette = "Set1") +
+    scale_x_continuous(breaks = seq(0, max(n_values), by = 200), labels = comma) +
+    scale_y_continuous(labels = percent_format(accuracy = 1),
+                       breaks = sort(c(seq(0, 1, by = 0.1), target))) +   # adds 95% at the dashed line
+    labs(
+        title    = "How many units need to be sampled to achieve a given level of reliability?",
+        subtitle = subtitle_text,
+        x        = "Number of answers sampled (n)",
+        y        = "Chance the sample average is close enough",
+        colour   = "Allowed difference",
+        caption  = paste0("Worst case: answers split evenly between 0 and 2 scores, the most spread possible. ",
+                          "Any other mix does at least this well.\n",
+                          "For a month of ", comma(N), " answers. Based on a standard statistical formula ",
+                          "(normal approximation).")
+    ) +
+    theme_minimal(base_size = 13) +
+    theme(
+        plot.title.position   = "plot",
+        plot.caption.position = "plot",
+        plot.title       = element_text(face = "bold", colour = ink, size = 16),
+        plot.subtitle    = element_text(colour = ink_soft, size = 11.5, lineheight = 1.2,
+                                        margin = margin(b = 12)),
+        plot.caption     = element_text(colour = ink_soft, size = 9, hjust = 0, lineheight = 1.2,
+                                        margin = margin(t = 12)),
+        axis.title       = element_text(colour = ink_soft, size = 11.5),
+        axis.title.x     = element_text(margin = margin(t = 8)),
+        axis.title.y     = element_text(margin = margin(r = 8)),
+        axis.text        = element_text(colour = ink_soft),
+        legend.position  = "top",
+        legend.justification = "left",
+        legend.title     = element_text(colour = ink, face = "bold", size = 11),
+        legend.text      = element_text(colour = ink, size = 10.5),
+        panel.grid.minor = element_blank(),
+        panel.grid.major = element_line(colour = "#e6e6e6", linewidth = 0.3),
+        plot.margin      = margin(15, 20, 10, 15)
+    )
+
+print(p)
