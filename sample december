@@ -1,0 +1,1314 @@
+# =============================================================
+# CHATBOT REVIEW REPORT: ALL PICTURES + PDF AND WORD REPORT
+#
+# Copy, paste and run. Everything is saved in a folder called
+# "chatbot_report" inside your working directory (check it with getwd()).
+#
+#   Part 1: formula table                       -> table.png
+#   Part 2: jar pictures                        -> 1_real_life.png, 2_revealed.png, 3_check_everything.png,
+#                                                  horizontal_split.png, vertical_split.png, branching.png,
+#                                                  branching_horizontal.png, experiments.png, reality.png
+#   Part 3: simulation table (optional, slow)   -> table_sim_vs_formula.png, table_sim.csv
+#   Part 4: the report                          -> report.Rmd, report.docx, report.pdf
+#
+# Packages: ggplot2 and rmarkdown (installed below if missing).
+# The Word file needs nothing else. The PDF needs LaTeX (pdflatex); without it,
+# the script still makes the Word file and tells you what to do.
+# =============================================================
+
+run_simulation <- FALSE      # TRUE also makes the simulation table (takes a few minutes; not used in the report)
+out_dir        <- "chatbot_report"
+
+for (p in c("ggplot2", "rmarkdown")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+library(ggplot2)
+library(rmarkdown)
+
+dir.create(out_dir, showWarnings = FALSE)
+old_wd <- setwd(out_dir)
+
+
+# #############################################################
+# PART 1: formula table
+# #############################################################
+local({
+  # =============================================================
+  # Table: in a population of 1 million answers, how often is the
+  # sample average within +/- c points of the true average?
+  # (worst case, normal approximation)
+  # =============================================================
+
+  # ---- inputs ----
+  N       <- 1000000
+  sigma   <- 1                                   # worst case for scores 0, 1, 2
+  target  <- 0.95
+  margins <- c(0.05, 0.10, 0.15, 0.20, 0.25)     # allowed difference, in points
+  n_rows  <- c(25, 50, 75, 100, 150, 200, 250, 500, 750, 1000, 1500, 2000)
+
+  # ---- the formula ----
+  hit_rate <- function(n, c) {
+    k <- c * sqrt(n * (N - 1)) / (sigma * sqrt(N - n))
+    2 * pnorm(k) - 1
+  }
+
+  # first row in each column that reaches the target (highlighted)
+  first_ok <- sapply(margins, function(c) {
+    ok <- n_rows[hit_rate(n_rows, c) >= target]
+    if (length(ok)) min(ok) else NA
+  })
+
+  # ---- colours ----
+  ink        <- "#191919"
+  soft       <- "#666666"
+  miss_fill  <- "#FBE4E4"   # below 95%
+  reach_fill <- "#E3F2E3"   # 95% or more
+  first_fill <- "#B9DFB9"   # first review size that reaches 95%
+
+  pt <- function(x) x / .pt # font points to ggplot text size
+
+  # ---- layout: six equal columns, rows go down from the header ----
+  n_cols <- 1 + length(margins)
+  row_h  <- 1.0
+  head_h <- 1.5
+  H      <- head_h + row_h * length(n_rows)
+  y_row  <- H - head_h - row_h * (seq_along(n_rows) - 0.5)     # centre of each row
+
+  # ---- body cells ----
+  cells <- expand.grid(i = seq_along(n_rows), j = seq_along(margins))
+  cells$x     <- cells$j + 0.5
+  cells$y     <- y_row[cells$i]
+  cells$n     <- n_rows[cells$i]
+  cells$p     <- hit_rate(cells$n, margins[cells$j])
+  cells$first <- !is.na(first_ok[cells$j]) & cells$n == first_ok[cells$j]
+  cells$fill  <- ifelse(cells$first, first_fill, ifelse(cells$p >= target, reach_fill, miss_fill))
+  cells$value <- ifelse(cells$p > 0.999, ">99.9%", sprintf("%.1f%%", 100 * cells$p))
+  cells$face  <- ifelse(cells$first, "bold", "plain")
+
+  # ---- first column and header row ----
+  rows <- data.frame(y = y_row, label = paste0(format(n_rows, big.mark = ",", trim = TRUE), " answers"))
+  head <- data.frame(
+    x = 0.5 + 0:length(margins),
+    label = c("In a population of\n1 million, if you\nreview\u2026",
+              sprintf("\u2026the average is\nwithin \u00b1 %.2f points\nof the true average", margins))
+  )
+
+  # ---- plot ----
+  p <- ggplot() +
+    # coloured cells with thin black borders
+    geom_tile(data = cells, aes(x = x, y = y, fill = fill), width = 1, height = row_h,
+              colour = ink, linewidth = 0.3) +
+    # white first column and header cells with the same borders
+    geom_tile(data = rows, aes(x = 0.5, y = y), width = 1, height = row_h,
+              fill = "white", colour = ink, linewidth = 0.3) +
+    geom_tile(data = head, aes(x = x, y = H - head_h / 2), width = 1, height = head_h,
+              fill = "white", colour = ink, linewidth = 0.3) +
+    # text
+    geom_text(data = cells, aes(x = x, y = y + 0.12 * row_h, label = value, fontface = face),
+              size = pt(20), colour = ink) +
+    geom_text(data = cells, aes(x = x, y = y - 0.20 * row_h, fontface = face), label = "of the time",
+              size = pt(14), colour = ink) +
+    geom_text(data = rows, aes(x = 0.5, y = y, label = label), size = pt(19), colour = ink) +
+    geom_text(data = head, aes(x = x, y = H - head_h / 2, label = label), size = pt(15),
+              fontface = "bold", colour = ink, lineheight = 1.1) +
+    # heavier outer frame and line under the header
+    annotate("rect", xmin = 0, xmax = n_cols, ymin = 0, ymax = H, fill = NA, colour = ink, linewidth = 0.6) +
+    annotate("segment", x = 0, xend = n_cols, y = H - head_h, yend = H - head_h, colour = ink, linewidth = 0.6) +
+    scale_fill_identity() +
+    coord_cartesian(xlim = c(0, n_cols), ylim = c(0, H), expand = FALSE, clip = "off") +
+    labs(title = paste0(
+      "Figure 3. In a population of 1 million answers (each scored 0, 1 or 2,\n",
+      "where 2 is best and 0 is worst), how often is the sample average \u201cclose enough\u201d?")) +
+    theme_void() +
+    theme(
+      plot.title.position   = "plot",
+      plot.title    = element_text(face = "bold", colour = ink, size = 23, lineheight = 1.25, margin = margin(b = 20)),
+      plot.margin   = margin(30, 40, 24, 40),
+      plot.background = element_rect(fill = "white", colour = NA)
+    )
+
+  print(p)
+  ggsave("table.png", p, width = 18, height = 12.6, dpi = 130, bg = "white")
+})
+
+
+# #############################################################
+# PART 2: jar pictures
+# #############################################################
+local({
+  # =============================================================
+  # Sampling diagrams for a non-technical audience (R / ggplot2)
+  #   1_real_life.png        : grey population, coloured sample, what we report
+  #   2_revealed.png         : the same sample with the hidden population revealed
+  #   3_check_everything.png : unlimited resources: every answer checked
+  #   horizontal_split.png   : real-life sampling (top) vs checking everything (bottom)
+  #   vertical_split.png     : the same two, side by side
+  #   branching.png          : one shared jar that branches into the two scenarios (top to bottom)
+  #   branching_horizontal.png : the same, branching left to right
+  # The population and sample are fixed below so the numbers match the Python version.
+  # =============================================================
+
+  # ---- the population (138 answers) and the 40 picked for review ----
+  population <- c(1,2,0,2,1,1,2,1,1,0,2,1,1,2,1,1,0,1,0,0,2,0,1,2,2,2,1,0,0,2,1,0,2,2,2,2,0,1,1,0,
+                  2,2,2,0,2,1,1,2,0,2,2,2,0,2,0,0,2,2,2,1,0,0,2,2,2,0,0,2,2,2,0,1,2,1,2,0,2,2,2,2,
+                  2,0,2,0,2,0,2,0,1,1,2,0,1,0,0,1,0,2,1,2,2,1,2,2,2,1,1,0,2,0,0,0,0,2,2,0,1,1,2,1,
+                  2,2,2,1,1,1,0,0,0,1,1,1,2,2,2,2,2,2)
+  picked <- c(69,9,61,35,121,102,120,37,117,10,38,99,58,62,15,29,51,135,19,93,83,90,127,55,106,
+              129,32,111,95,11,91,98,131,17,57,64,130,52,23,26)
+
+  N        <- length(population)
+  n_sample <- length(picked)
+  sample   <- population[picked]
+
+  true_avg <- mean(population)
+  est      <- mean(sample)
+  margin   <- 1.96 * sd(sample) / sqrt(n_sample) * sqrt((N - n_sample) / (N - 1))   # 95% margin
+
+  sample_counts <- sapply(0:2, function(s) sum(sample == s))
+  pop_counts    <- sapply(0:2, function(s) sum(population == s))
+
+  pct <- function(v) sprintf("%.2f", v)                # average score, in points (0 to 2)
+
+  # ---- ball positions in the jar ----
+  spots <- do.call(rbind, lapply(0:11, function(row) {
+    x <- 1.85 + (0:11) * 0.65 + ifelse(row %% 2 == 1, 0.32, 0)
+    y <- 3.8 + row * 0.63
+    data.frame(x = x[x < 9.1], y = y)
+  }))
+
+  # ---- style ----
+  ink  <- "#191919"; soft <- "#6b6b6b"
+  fill_col <- c("#F7C1C1", "#FAE08A", "#C0DD97")   # light red, yellow, green
+  edge_col <- c("#E24B4A", "#C99A06", "#639922")
+  grey_fill <- "#E4E2DC"; grey_edge <- "#A8A69E"; jar_edge <- "#B4B2A9"
+  star_col  <- "#0C447C"; bar_col <- "#444441"
+  L  <- function(pt) pt / .pt                     # line width in points
+  TS <- function(pt) pt / .pt                     # text size in points
+
+  # =============================================================
+  # A tiny "canvas": collect shapes, lines, arrows and text, then draw them in one plot
+  # =============================================================
+  new_canvas <- function() {
+    cv <- new.env()
+    cv$shapes <- list(); cv$top <- list(); cv$lines <- list(); cv$arrows <- list(); cv$texts <- list()
+    cv$maths <- list()                               # formulas, drawn with plotmath
+    cv$id <- 0
+    cv
+  }
+
+  circle_pts <- function(x, y, r, n = 48) {
+    t <- seq(0, 2 * pi, length.out = n)
+    data.frame(x = x + r * cos(t), y = y + r * sin(t))
+  }
+
+  rrect_pts <- function(x, y, w, h, r, n = 12) {
+    arc <- function(cx, cy, a0, a1) {
+      t <- seq(a0, a1, length.out = n)
+      data.frame(x = cx + r * cos(t), y = cy + r * sin(t))
+    }
+    rbind(arc(x + w - r, y + r, -pi / 2, 0), arc(x + w - r, y + h - r, 0, pi / 2),
+          arc(x + r, y + h - r, pi / 2, pi), arc(x + r, y + r, pi, 3 * pi / 2))
+  }
+
+  add_shape <- function(cv, pts, fill, col, lwd = 1.1, lty = "solid", on_top = FALSE) {
+    cv$id <- cv$id + 1
+    pts$id <- cv$id; pts$fill <- fill; pts$col <- col; pts$lwd <- L(lwd); pts$lty <- lty
+    if (on_top) cv$top[[length(cv$top) + 1]] <- pts else cv$shapes[[length(cv$shapes) + 1]] <- pts
+  }
+
+  add_line <- function(cv, x1, y1, x2, y2, col = soft, lwd = 1.3) {
+    cv$lines[[length(cv$lines) + 1]] <- data.frame(x = x1, y = y1, xend = x2, yend = y2, col = col, lwd = L(lwd))
+  }
+
+  add_arrow <- function(cv, x1, y1, x2, y2) {
+    cv$arrows[[length(cv$arrows) + 1]] <- data.frame(x = x1, y = y1, xend = x2, yend = y2)
+  }
+
+  # a formula written in R's plotmath, e.g. "bar(x) == frac(sum(x), n)"
+  say_math <- function(cv, x, y, expr, size = 18, col = ink, hjust = 0.5) {
+    cv$maths[[length(cv$maths) + 1]] <- data.frame(x = x, y = y, label = expr, size = TS(size),
+                                                   col = col, hjust = hjust)
+  }
+
+  say <- function(cv, x, y, label, size = 13, bold = FALSE, col = ink, italic = FALSE, hjust = 0.5) {
+    face <- if (bold) "bold" else if (italic) "italic" else "plain"
+    cv$texts[[length(cv$texts) + 1]] <- data.frame(x = x, y = y, label = label, size = TS(size),
+                                                   col = col, face = face, hjust = hjust)
+  }
+
+  # ---- building blocks ----
+  ball       <- function(cv, x, y, s, r = 0.27) add_shape(cv, circle_pts(x, y, r), fill_col[s + 1], edge_col[s + 1])
+  grey_ball  <- function(cv, x, y, r = 0.27) add_shape(cv, circle_pts(x, y, r), grey_fill, grey_edge)
+  empty_spot <- function(cv, x, y, r = 0.27) add_shape(cv, circle_pts(x, y, r), NA, "#C9C7BE", lwd = 1, lty = "22")
+  star <- function(cv, x, y, r = 0.35) {           # five-pointed star drawn as a shape
+    a  <- pi / 2 + (0:9) * pi / 5
+    rr <- rep(c(r, r * 0.42), 5)
+    add_shape(cv, data.frame(x = x + rr * cos(a), y = y + rr * sin(a)), star_col, "white", lwd = 1, on_top = TRUE)
+  }
+
+  jar <- function(cv, dx = 0, dy = 0) {
+    add_shape(cv, rrect_pts(2.6 + dx, 11.6 + dy, 5.6, 0.7, 0.2), "white", jar_edge, lwd = 1.4)
+    add_shape(cv, rrect_pts(1.2 + dx, 3.2 + dy, 8.4, 8.4, 0.6), "white", jar_edge, lwd = 1.4)
+  }
+
+  jar_balls <- function(cv, dx, dy, mode) {
+    # mode: "grey", "grey_taken" (sampled ones left as empty spots), "colour"
+    for (i in seq_len(N)) {
+      x <- spots$x[i] + dx; y <- spots$y[i] + dy
+      if (mode == "colour") ball(cv, x, y, population[i])
+      else if (mode == "grey_taken" && i %in% picked) empty_spot(cv, x, y)
+      else grey_ball(cv, x, y)
+    }
+  }
+
+  sample_balls <- function(cv, x_left, y_top) {
+    for (i in seq_along(sample)) {
+      r <- (i - 1) %/% 10; c <- (i - 1) %% 10
+      ball(cv, x_left + c * 0.63, y_top - r * 0.72, sample[i])
+    }
+  }
+
+  # how an average is worked out: one line per colour, then points out of possible points
+  working <- function(cv, x, y, counts, total, label) {
+    names <- c("red", "yellow", "green")
+    for (s in 0:2) {
+      yy <- y - s * 0.75
+      ball(cv, x - 3.0, yy, s, r = 0.22)
+      unit <- if (s == 1) "point" else "points"
+      say(cv, x - 2.55, yy, sprintf("%d %s  x %d %s  =  %d", counts[s + 1], names[s + 1], s, unit, counts[s + 1] * s),
+          12.5, hjust = 0)
+    }
+    points <- sum(counts * 0:2)
+    say(cv, x, y - 2.45, sprintf("%d points from %d answers (%d + %d + %d), out of %d possible", points, total, counts[1], counts[2], counts[3], 2 * total), 12, col = soft)
+    say(cv, x, y - 3.3, sprintf("%s = %d / %d = %.2f points", label, points, total, points / total), 14, bold = TRUE)
+  }
+
+  # number line from 0 to 2 points; returns a function mapping an average (0 to 2) to x
+  number_line <- function(cv, x_left, width, yl) {
+    X <- function(v) x_left + v / 2 * width
+    add_line(cv, X(0), yl, X(2), yl)
+    for (v in c(0, 0.5, 1, 1.5, 2)) {
+      add_line(cv, X(v), yl - 0.15, X(v), yl + 0.15, lwd = 1)
+      say(cv, X(v), yl - 0.65, format(v), 11, col = soft)
+    }
+    X
+  }
+
+  estimate_bar <- function(cv, X, y) {
+    add_line(cv, X(est - margin), y, X(est + margin), y, col = bar_col, lwd = 2.5)
+    for (v in c(est - margin, est + margin)) add_line(cv, X(v), y - 0.22, X(v), y + 0.22, col = bar_col, lwd = 2.5)
+    add_shape(cv, circle_pts(X(est), y, 0.24), "white", bar_col, lwd = 2.2, on_top = TRUE)
+  }
+
+  estimate_key <- function(cv, x, y) {
+    add_line(cv, x - 0.45, y, x + 0.45, y, col = bar_col, lwd = 2.5)
+    add_shape(cv, circle_pts(x, y, 0.2), "white", bar_col, lwd = 2, on_top = TRUE)
+    say(cv, x + 0.75, y, sprintf("Sample average %s \u00b1 %s", pct(est), pct(margin)), 12.5, hjust = 0)
+  }
+
+  colour_key <- function(cv, x_text, x_start, step, y) {
+    say(cv, x_text, y, "Key:", 12, col = soft, hjust = 0)
+    labs <- c("Red = scored 0", "Yellow = scored 1", "Green = scored 2", "Grey = not reviewed yet")
+    for (i in 0:3) {
+      x0 <- x_start + i * step
+      if (i < 3) ball(cv, x0, y, i, r = 0.22) else grey_ball(cv, x0, y, r = 0.22)
+      say(cv, x0 + 0.45, y, labs[i + 1], 12, col = soft, hjust = 0)
+    }
+  }
+
+  # ---- draw everything collected on a canvas ----
+  render <- function(cv, xlim, ylim, file, width, height, dpi = 130) {
+    shapes <- do.call(rbind, cv$shapes)
+    top    <- if (length(cv$top)) do.call(rbind, cv$top) else NULL
+    lines  <- if (length(cv$lines)) do.call(rbind, cv$lines) else NULL
+    arrows <- if (length(cv$arrows)) do.call(rbind, cv$arrows) else NULL
+    texts  <- do.call(rbind, cv$texts)
+
+    poly <- function(d) geom_polygon(data = d, aes(x, y, group = id, fill = fill, colour = col,
+                                                   linewidth = lwd, linetype = lty))
+    p <- ggplot() + poly(shapes)
+    if (!is.null(lines))  p <- p + geom_segment(data = lines, aes(x, y, xend = xend, yend = yend,
+                                                                  colour = col, linewidth = lwd), lineend = "butt")
+    if (!is.null(arrows)) p <- p + geom_segment(data = arrows, aes(x, y, xend = xend, yend = yend),
+                                                colour = soft, linewidth = L(1.6),
+                                                arrow = arrow(type = "closed", length = unit(0.16, "in")))
+    if (!is.null(top))    p <- p + poly(top)
+    if (length(cv$maths)) p <- p + geom_text(data = do.call(rbind, cv$maths),
+                                              aes(x, y, label = label, size = size, colour = col, hjust = hjust),
+                                              parse = TRUE, vjust = 0.5)
+    p <- p +
+      geom_text(data = texts, aes(x, y, label = label, size = size, colour = col, fontface = face, hjust = hjust),
+                vjust = 0.5, lineheight = 1.1) +
+      scale_fill_identity() + scale_colour_identity() + scale_linewidth_identity() +
+      scale_linetype_identity() + scale_size_identity() +
+      coord_fixed(xlim = xlim, ylim = ylim, expand = FALSE, clip = "off") +
+      theme_void() +
+      theme(plot.background = element_rect(fill = "white", colour = NA), plot.margin = margin(0, 0, 0, 0))
+    ggsave(file, p, width = width, height = height, dpi = dpi, bg = "white")
+    message("saved ", file)
+    invisible(p)
+  }
+
+  # =============================================================
+  # Panels for the horizontal split (three columns, left to right)
+  # =============================================================
+  panel_sample_row <- function(cv, dy, prefix = "") {
+    say(cv, 0.6, 15.2 + dy, paste0(prefix, sprintf("Real life: reviewers check a sample of %d", n_sample)), 19, bold = TRUE, hjust = 0)
+
+    jar(cv, 0, dy); jar_balls(cv, 0, dy, "grey_taken")
+    say(cv, 5.4, 13.1 + dy, sprintf("Population: %d answers", N), 16, bold = TRUE)
+    say(cv, 5.4, 2.4 + dy, "Grey = not checked, score unknown", 12.5, col = soft)
+    say(cv, 5.4, -0.9 + dy, "Population average = ?", 15, bold = TRUE)
+    say(cv, 5.4, -1.75 + dy, "(unknown: we only see the sample)", 11.5, col = soft, italic = TRUE)
+
+    add_arrow(cv, 10.0, 7.4 + dy, 13.6, 7.4 + dy)
+    say(cv, 11.8, 8.4 + dy, sprintf("Take out %d", n_sample), 12.5, bold = TRUE)
+    say(cv, 11.8, 6.4 + dy, "at random", 12.5)
+
+    sample_balls(cv, 14.55, 8.95 + dy)
+    say(cv, 17.4, 13.1 + dy, sprintf("Sample: %d answers", n_sample), 16, bold = TRUE)
+    working(cv, 17.4, 2.4 + dy, sample_counts, n_sample, "Sample average")
+
+    add_arrow(cv, 21.3, 7.4 + dy, 23.6, 7.4 + dy)
+    say(cv, 28.5, 13.1 + dy, "What we report", 16, bold = TRUE)
+    say(cv, 28.5, 10.6 + dy, "Sample average", 13, col = soft)
+    say(cv, 28.5, 9.5 + dy, sprintf("%s \u00b1 %s points", pct(est), pct(margin)), 25, bold = TRUE)
+    say(cv, 28.5, 8.4 + dy, sprintf("(likely between %s and %s)", pct(est - margin), pct(est + margin)), 12, col = soft)
+    X <- number_line(cv, 24.5, 8.0, 5.6 + dy)
+    estimate_bar(cv, X, 6.35 + dy)
+    estimate_key(cv, 25.0, 2.9 + dy)
+    say(cv, 28.5, 1.95 + dy, "The population average is probably inside the bar", 12.5, col = soft)
+    say(cv, 28.5, 0.6 + dy, "A range worked out this way includes", 12, col = soft)
+    say(cv, 28.5, -0.05 + dy, "the population average 95 times out of 100.", 12, col = soft)
+  }
+
+  panel_everything_row <- function(cv, dy, prefix = "") {
+    say(cv, 0.6, 15.2 + dy, paste0(prefix, sprintf("With unlimited resources: reviewers check all %d", N)), 19, bold = TRUE, hjust = 0)
+
+    jar(cv, 0, dy); jar_balls(cv, 0, dy, "grey")
+    say(cv, 5.4, 13.1 + dy, sprintf("Population: %d answers", N), 16, bold = TRUE)
+    say(cv, 5.4, 2.4 + dy, "Before checking: every score unknown", 12.5, col = soft)
+    say(cv, 5.4, -0.9 + dy, "Population average = ?", 15, bold = TRUE)
+    say(cv, 5.4, -1.75 + dy, "(until we check them all)", 11.5, col = soft, italic = TRUE)
+
+    add_arrow(cv, 9.9, 7.4 + dy, 12.9, 7.4 + dy)
+    say(cv, 11.4, 8.4 + dy, sprintf("Check all %d", N), 12.5, bold = TRUE)
+    say(cv, 11.4, 6.4 + dy, "answers", 12.5)
+
+    jar(cv, 12, dy); jar_balls(cv, 12, dy, "colour")
+    say(cv, 17.4, 13.1 + dy, sprintf("Checked: all %d answers", N), 16, bold = TRUE)
+    working(cv, 17.4, 2.4 + dy, pop_counts, N, "Population average")
+
+    add_arrow(cv, 21.9, 7.4 + dy, 23.8, 7.4 + dy)
+    say(cv, 28.5, 13.1 + dy, "What we report", 16, bold = TRUE)
+    say(cv, 28.5, 10.6 + dy, "Population average", 13, col = soft)
+    say(cv, 28.5, 9.5 + dy, paste(pct(true_avg), "points"), 26, bold = TRUE)
+    say(cv, 28.5, 8.4 + dy, "(exact: no uncertainty)", 12, col = soft)
+    X <- number_line(cv, 24.5, 8.0, 5.6 + dy)
+    star(cv, X(true_avg), 5.6 + dy)
+    star(cv, 25.0, 2.9 + dy, r = 0.25)
+    say(cv, 25.75, 2.9 + dy, sprintf("Population average %s", pct(true_avg)), 12.5, hjust = 0)
+    say(cv, 28.5, 0.6 + dy, "Every answer was checked, so there is nothing", 12, col = soft)
+    say(cv, 28.5, -0.05 + dy, sprintf("left to guess, but it takes %d reviews.", N), 12, col = soft)
+  }
+
+  panel_revealed_row <- function(cv, dy, prefix = "") {
+    say(cv, 0.6, 15.2 + dy, paste0(prefix, "What is really in the jar: the sample result vs the truth"), 19, bold = TRUE, hjust = 0)
+
+    jar(cv, 0, dy)
+    for (i in seq_len(N)) {                           # coloured, with the sampled answers taken out
+      x <- spots$x[i]; y <- spots$y[i] + dy
+      if (i %in% picked) empty_spot(cv, x, y) else ball(cv, x, y, population[i])
+    }
+    say(cv, 5.4, 13.1 + dy, sprintf("Population: %d answers", N), 16, bold = TRUE)
+    working(cv, 5.4, 2.4 + dy, pop_counts, N, "Population average")
+    say(cv, 5.4, -1.75 + dy, "(in real life, nobody knows this number)", 11.5, col = soft, italic = TRUE)
+
+    add_arrow(cv, 10.0, 7.4 + dy, 13.6, 7.4 + dy)
+    say(cv, 11.8, 8.4 + dy, sprintf("Take out %d", n_sample), 12.5, bold = TRUE)
+    say(cv, 11.8, 6.4 + dy, "at random", 12.5)
+
+    sample_balls(cv, 14.55, 8.95 + dy)
+    say(cv, 17.4, 13.1 + dy, sprintf("Sample: %d answers", n_sample), 16, bold = TRUE)
+    working(cv, 17.4, 2.4 + dy, sample_counts, n_sample, "Sample average")
+
+    add_arrow(cv, 21.3, 7.4 + dy, 23.6, 7.4 + dy)
+    say(cv, 28.5, 13.1 + dy, "What we report", 16, bold = TRUE)
+    say(cv, 28.5, 10.6 + dy, "Sample average", 13, col = soft)
+    say(cv, 28.5, 9.5 + dy, sprintf("%s \u00b1 %s points", pct(est), pct(margin)), 25, bold = TRUE)
+    say(cv, 28.5, 8.4 + dy, sprintf("(likely between %s and %s)", pct(est - margin), pct(est + margin)), 12, col = soft)
+    X <- number_line(cv, 24.5, 8.0, 5.6 + dy)
+    estimate_bar(cv, X, 6.35 + dy)
+    star(cv, X(true_avg), 5.6 + dy)
+    estimate_key(cv, 25.0, 2.9 + dy)
+    star(cv, 25.0, 1.95 + dy, r = 0.25)
+    say(cv, 25.75, 1.95 + dy, sprintf("Population average %s", pct(true_avg)), 12.5, hjust = 0)
+    say(cv, 28.5, 0.6 + dy, "The star falls inside the bar: the range", 12, col = soft)
+    say(cv, 28.5, -0.05 + dy, "worked out from the sample caught the truth.", 12, col = soft)
+  }
+
+  # one row on its own, with the colour key under its heading
+  single_figure <- function(panel, file, prefix = "") {
+    cv <- new_canvas()
+    panel(cv, 0, prefix)
+    colour_key(cv, 0.6, 6.6, 4.3, 14.2)
+    render(cv, xlim = c(0, 34), ylim = c(-2.6, 16.0), file = file, width = 17, height = 17 * 18.6 / 34)
+  }
+
+  figure_horizontal <- function() {
+    cv <- new_canvas()
+    top_dy <- 19
+    say(cv, 0.6, 37.4, "Checking a sample vs checking everything (with unlimited resources)", 23, bold = TRUE, hjust = 0)
+    colour_key(cv, 0.6, 6.6, 4.3, 36.2)
+    panel_sample_row(cv, top_dy)
+    add_line(cv, 0.4, 16.6, 33.6, 16.6, col = "#D3D1C7", lwd = 1.5)
+    panel_everything_row(cv, 0)
+    render(cv, xlim = c(0, 34), ylim = c(-2.6, 38.4), file = "horizontal_split.png", width = 17, height = 17 * 41 / 34)
+  }
+
+  # =============================================================
+  # Panels for the vertical split (each half reads top to bottom)
+  # =============================================================
+  side_panel <- function(cv, x0, everything) {
+    cx  <- x0 + 8.5
+    jdx <- cx - 5.4
+    head <- if (everything) sprintf("With unlimited resources: check all %d", N)
+            else sprintf("Real life: check a sample of %d", n_sample)
+    say(cv, x0 + 0.6, 43.0, head, 17, bold = TRUE, hjust = 0)
+
+    say(cv, cx, 40.6, sprintf("Population: %d answers", N), 15, bold = TRUE)
+    jar(cv, jdx, 26.2)
+    jar_balls(cv, jdx, 26.2, if (everything) "grey" else "grey_taken")
+    say(cv, cx, 28.5, "Population average = ?", 13.5, bold = TRUE)
+
+    add_arrow(cv, cx, 27.6, cx, 24.2)
+    say(cv, cx + 0.7, 26.2, if (everything) sprintf("Check all %d", N) else sprintf("Take out %d at random", n_sample),
+        12.5, hjust = 0)
+
+    if (everything) {
+      say(cv, cx, 23.4, sprintf("Checked: all %d answers", N), 15, bold = TRUE)
+      jar(cv, jdx, 9.6); jar_balls(cv, jdx, 9.6, "colour")
+      working(cv, cx, 11.6, pop_counts, N, "Population average")
+    } else {
+      say(cv, cx, 23.4, sprintf("Sample: %d answers", n_sample), 15, bold = TRUE)
+      sample_balls(cv, cx - 2.835, 18.6)
+      working(cv, cx, 11.6, sample_counts, n_sample, "Sample average")
+    }
+
+    add_arrow(cv, cx, 7.4, cx, 5.6)
+    say(cv, cx, 4.7, "What we report", 15, bold = TRUE)
+    yl <- -2.6
+    X <- number_line(cv, x0 + 3.5, 10.0, yl)
+    if (everything) {
+      say(cv, cx, 3.3, "Population average", 12.5, col = soft)
+      say(cv, cx, 2.0, paste(pct(true_avg), "points"), 24, bold = TRUE)
+      say(cv, cx, 0.75, "(exact: no uncertainty)", 12, col = soft)
+      star(cv, X(true_avg), yl, r = 0.45)
+      star(cv, x0 + 4.0, -5.0, r = 0.33)
+      say(cv, x0 + 4.7, -5.0, sprintf("Population average %s", pct(true_avg)), 12.5, hjust = 0)
+      say(cv, cx, -6.8, sprintf("Exact, but it takes %d reviews.", N), 12, col = soft)
+    } else {
+      say(cv, cx, 3.3, "Sample average", 12.5, col = soft)
+      say(cv, cx, 2.0, sprintf("%s \u00b1 %s points", pct(est), pct(margin)), 23, bold = TRUE)
+      say(cv, cx, 0.75, sprintf("(likely between %s and %s)", pct(est - margin), pct(est + margin)), 12, col = soft)
+      estimate_bar(cv, X, yl + 0.8)
+      estimate_key(cv, x0 + 4.0, -5.0)
+      say(cv, cx, -6.8, "The population average is probably inside the bar", 12, col = soft)
+    }
+  }
+
+  figure_vertical <- function() {
+    cv <- new_canvas()
+    say(cv, 0.6, 46.5, "Checking a sample vs checking everything (with unlimited resources)", 22, bold = TRUE, hjust = 0)
+    colour_key(cv, 0.6, 10.2, 5.6, 45.3)
+    add_line(cv, 17, -7.6, 17, 43.8, col = "#D3D1C7", lwd = 1.5)
+    side_panel(cv, 0, everything = FALSE)
+    side_panel(cv, 17, everything = TRUE)
+    render(cv, xlim = c(0, 34), ylim = c(-8.2, 47.5), file = "vertical_split.png",
+           width = 12.5, height = 12.5 * 55.7 / 34, dpi = 180)
+  }
+
+
+  # =============================================================
+  # One shared jar that branches into the two scenarios
+  # =============================================================
+  figure_branching <- function() {
+    cv <- new_canvas()
+    say(cv, 0.6, 60.0, "Checking a sample vs checking everything (with unlimited resources)", 22, bold = TRUE, hjust = 0)
+    colour_key(cv, 0.6, 10.2, 5.6, 58.8)
+
+    # shared population jar (all grey)
+    say(cv, 17, 57.5, sprintf("Population: %d answers", N), 15, bold = TRUE)
+    jar(cv, 17 - 5.4, 44); jar_balls(cv, 17 - 5.4, 44, "grey")
+    say(cv, 17, 46.4, "Population average = ?", 13.5, bold = TRUE)
+
+    # the two branches
+    add_arrow(cv, 15.0, 45.7, 8.5, 43.3)
+    add_arrow(cv, 19.0, 45.7, 25.5, 43.3)
+    say(cv, 11.3, 45.1, sprintf("Take out %d\nat random", n_sample), 12, hjust = 1)
+    say(cv, 22.7, 45.1, sprintf("Take out\nall %d", N), 12, hjust = 0)
+    add_line(cv, 17, -0.5, 17, 43.2, col = "#D3D1C7", lwd = 1.5)  # divider between the two scenarios
+    say(cv, 8.5, 42.5, "Real life", 17, bold = TRUE)
+    say(cv, 25.5, 42.5, "With unlimited resources", 17, bold = TRUE)
+
+    # left jar: the sampled answers taken out; right jar: everything taken out
+    ldx <- 8.5 - 5.4; rdx <- 25.5 - 5.4; bdy <- 28.6
+    jar(cv, ldx, bdy); jar_balls(cv, ldx, bdy, "grey_taken")
+    jar(cv, rdx, bdy)
+    for (i in seq_len(N)) empty_spot(cv, spots$x[i] + rdx, spots$y[i] + bdy)
+    say(cv, 8.5, 31.1, sprintf("%d left unchecked", N - n_sample), 12, col = soft)
+    say(cv, 25.5, 31.1, "Nothing left unchecked", 12, col = soft)
+    add_arrow(cv, 8.5, 30.4, 8.5, 28.6)
+    add_arrow(cv, 25.5, 30.4, 25.5, 28.6)
+
+    # what was checked
+    say(cv, 8.5, 27.8, sprintf("Sample: %d answers", n_sample), 15, bold = TRUE)
+    sample_balls(cv, 8.5 - 2.835, 25.2)
+    say(cv, 25.5, 27.8, sprintf("Checked: all %d answers", N), 15, bold = TRUE)
+    for (i in seq_len(N)) {
+      r <- (i - 1) %/% 14; c <- (i - 1) %% 14
+      ball(cv, 25.5 - 3.9 + c * 0.6, 26.4 - r * 0.6, population[i], r = 0.25)
+    }
+    working(cv, 8.5, 18.6, sample_counts, n_sample, "Sample average")
+    working(cv, 25.5, 18.6, pop_counts, N, "Population average")
+    add_arrow(cv, 8.5, 14.5, 8.5, 12.7)
+    add_arrow(cv, 25.5, 14.5, 25.5, 12.7)
+
+    # what we report
+    say(cv, 8.5, 11.8, "What we report", 15, bold = TRUE)
+    say(cv, 25.5, 11.8, "What we report", 15, bold = TRUE)
+    say(cv, 8.5, 10.4, "Sample average", 12.5, col = soft)
+    say(cv, 8.5, 9.1, sprintf("%s \u00b1 %s points", pct(est), pct(margin)), 23, bold = TRUE)
+    say(cv, 8.5, 7.85, sprintf("(likely between %s and %s)", pct(est - margin), pct(est + margin)), 12, col = soft)
+    say(cv, 25.5, 10.4, "Population average", 12.5, col = soft)
+    say(cv, 25.5, 9.1, paste(pct(true_avg), "points"), 24, bold = TRUE)
+    say(cv, 25.5, 7.85, "(exact: no uncertainty)", 12, col = soft)
+
+    yl <- 4.4
+    XL <- number_line(cv, 3.5, 10.0, yl)
+    estimate_bar(cv, XL, yl + 0.8)
+    XR <- number_line(cv, 20.5, 10.0, yl)
+    star(cv, XR(true_avg), yl, r = 0.45)
+
+    estimate_key(cv, 4.0, 2.0)
+    star(cv, 21.0, 2.0, r = 0.33)
+    say(cv, 21.7, 2.0, sprintf("Population average %s", pct(true_avg)), 12.5, hjust = 0)
+    say(cv, 8.5, 0.3, "The population average is probably inside the bar", 12, col = soft)
+    say(cv, 25.5, 0.3, sprintf("Exact, but it takes %d reviews.", N), 12, col = soft)
+
+    render(cv, xlim = c(0, 34), ylim = c(-0.8, 61), file = "branching.png",
+           width = 12.5, height = 12.5 * 61.8 / 34, dpi = 180)
+  }
+
+
+  # =============================================================
+  # Branching, laid out horizontally: shared jar on the left, one row per scenario
+  # =============================================================
+  branch_row <- function(cv, oy, everything) {
+    ox <- 12                                        # rows start to the right of the shared jar
+    head <- if (everything) sprintf("With unlimited resources: take out all %d", N)
+            else sprintf("Real life: take out %d at random", n_sample)
+    say(cv, ox + 0.6, 15.2 + oy, head, 17, bold = TRUE, hjust = 0)
+
+    # the jar after answers were taken out
+    say(cv, ox + 5.4, 13.1 + oy, "The jar now", 15, bold = TRUE)
+    jar(cv, ox, oy)
+    for (i in seq_len(N)) {
+      x <- spots$x[i] + ox; y <- spots$y[i] + oy
+      if (everything || i %in% picked) empty_spot(cv, x, y) else grey_ball(cv, x, y)
+    }
+    say(cv, ox + 5.4, 2.4 + oy, if (everything) "Nothing left unchecked" else sprintf("%d left unchecked", N - n_sample),
+        12.5, col = soft)
+
+    add_arrow(cv, ox + 10.0, 7.4 + oy, ox + 13.6, 7.4 + oy)
+    say(cv, ox + 11.8, 8.4 + oy, if (everything) sprintf("Check all %d", N) else sprintf("Check the %d", n_sample),
+        12.5, bold = TRUE)
+    say(cv, ox + 11.8, 6.4 + oy, if (everything) "answers" else "taken out", 12.5)
+
+    # what was checked
+    if (everything) {
+      say(cv, ox + 17.4, 13.1 + oy, sprintf("Checked: all %d answers", N), 15, bold = TRUE)
+      for (i in seq_len(N)) {
+        r <- (i - 1) %/% 14; c <- (i - 1) %% 14
+        ball(cv, ox + 17.4 - 3.575 + c * 0.55, 11.0 + oy - r * 0.55, population[i], r = 0.23)
+      }
+      working(cv, ox + 17.4, 2.4 + oy, pop_counts, N, "Population average")
+    } else {
+      say(cv, ox + 17.4, 13.1 + oy, sprintf("Sample: %d answers", n_sample), 15, bold = TRUE)
+      sample_balls(cv, ox + 14.55, 8.95 + oy)
+      working(cv, ox + 17.4, 2.4 + oy, sample_counts, n_sample, "Sample average")
+    }
+
+    add_arrow(cv, ox + 21.3, 7.4 + oy, ox + 23.6, 7.4 + oy)
+
+    # what we report
+    rx <- ox + 28.5
+    say(cv, rx, 13.1 + oy, "What we report", 15, bold = TRUE)
+    yl <- 5.6 + oy
+    X <- number_line(cv, ox + 24.5, 8.0, yl)
+    if (everything) {
+      say(cv, rx, 10.6 + oy, "Population average", 13, col = soft)
+      say(cv, rx, 9.5 + oy, paste(pct(true_avg), "points"), 26, bold = TRUE)
+      say(cv, rx, 8.4 + oy, "(exact: no uncertainty)", 12, col = soft)
+      star(cv, X(true_avg), yl)
+      star(cv, ox + 25.0, 2.9 + oy, r = 0.25)
+      say(cv, ox + 25.75, 2.9 + oy, sprintf("Population average %s", pct(true_avg)), 12.5, hjust = 0)
+      say(cv, rx, 1.6 + oy, sprintf("Exact, but it takes %d reviews.", N), 12, col = soft)
+    } else {
+      say(cv, rx, 10.6 + oy, "Sample average", 13, col = soft)
+      say(cv, rx, 9.5 + oy, sprintf("%s \u00b1 %s points", pct(est), pct(margin)), 25, bold = TRUE)
+      say(cv, rx, 8.4 + oy, sprintf("(likely between %s and %s)", pct(est - margin), pct(est + margin)), 12, col = soft)
+      estimate_bar(cv, X, yl + 0.75)
+      estimate_key(cv, ox + 25.0, 2.9 + oy)
+      say(cv, rx, 1.6 + oy, "The population average is probably inside the bar", 12, col = soft)
+    }
+  }
+
+  figure_branching_horizontal <- function() {
+    cv <- new_canvas()
+    say(cv, 0.6, 37.6, "Checking a sample vs checking everything (with unlimited resources)", 24, bold = TRUE, hjust = 0)
+    colour_key(cv, 0.6, 7.6, 4.6, 36.5)
+
+    # shared population jar on the left, centred between the two rows
+    say(cv, 5.4, 23.0, sprintf("Population: %d answers", N), 15, bold = TRUE)
+    jar(cv, 0, 9.6); jar_balls(cv, 0, 9.6, "grey")
+    say(cv, 5.4, 11.9, "Population average = ?", 13.5, bold = TRUE)
+
+    # branches to the two rows, and a divider between them
+    add_arrow(cv, 9.9, 17.0, 12.9, 27.4)
+    add_arrow(cv, 9.9, 17.0, 12.9, 7.4)
+    add_line(cv, 12.2, 17.0, 45.6, 17.0, col = "#D3D1C7", lwd = 1.5)
+
+    branch_row(cv, 20, everything = FALSE)
+    branch_row(cv, 0, everything = TRUE)
+
+    render(cv, xlim = c(0, 46), ylim = c(-3.0, 38.4), file = "branching_horizontal.png",
+           width = 23, height = 23 * 41.4 / 46, dpi = 110)
+  }
+
+  # =============================================================
+  single_figure(panel_sample_row,     "1_real_life.png",        "Figure 2. ")
+  single_figure(panel_revealed_row,   "2_revealed.png")
+  single_figure(panel_everything_row, "3_check_everything.png", "Figure 1. ")
+  figure_horizontal()
+  figure_vertical()
+  figure_branching()
+  figure_branching_horizontal()
+  # =============================================================
+  # Two more pictures (use the same jar and helpers as above)
+  #   experiments.png : hypothetical, population average known: 20 samples, each checked
+  #   reality.png     : real life, one sample: the formula gives the same chances
+  # The 20 samples are fixed so the numbers match the Python version and the report.
+  # =============================================================
+  cs <- c(0.10, 0.20, 0.30)                                  # the three "close enough" distances
+  K  <- 20
+  ex_red    <- c(15, 9, 7, 12, 13, 12, 11, 11, 14, 15, 12, 9, 7, 11, 13, 11, 13, 13, 10, 12)
+  ex_yellow <- c(10, 13, 14, 12, 7, 15, 17, 13, 14, 11, 10, 13, 12, 12, 5, 9, 7, 9, 12, 10)
+  ex_green  <- c(15, 18, 19, 16, 20, 13, 12, 16, 12, 14, 18, 18, 21, 17, 22, 20, 20, 18, 18, 18)
+  # the 40 answers in Sample 1 (positions in the jar); this is the "one sample" in reality.png
+  sample1 <- c(132, 49, 116, 112, 113, 94, 96, 133, 103, 88, 6, 101, 43, 47, 19, 108, 11, 7, 12, 65,
+               16, 41, 52, 115, 29, 17, 34, 40, 57, 120, 127, 62, 15, 18, 55, 95, 81, 5, 123, 25)
+
+  T_avg  <- round(true_avg, 2)                               # 1.17, as written in the picture
+  round2 <- function(v) floor(v * 100 + 0.5) / 100           # usual rounding: 0.975 -> 0.98
+
+  tick <- function(cv, x, y) {
+    add_line(cv, x - 0.18, y, x - 0.05, y - 0.15, col = ink, lwd = 1.6)
+    add_line(cv, x - 0.05, y - 0.15, x + 0.2, y + 0.2, col = ink, lwd = 1.6)
+  }
+  cross <- function(cv, x, y) {
+    add_line(cv, x - 0.14, y - 0.14, x + 0.14, y + 0.14, col = ink, lwd = 1.6)
+    add_line(cv, x - 0.14, y + 0.14, x + 0.14, y - 0.14, col = ink, lwd = 1.6)
+  }
+  rect_pts <- function(x, y, w, h) data.frame(x = c(x, x + w, x + w, x), y = c(y, y, y + h, y + h))
+
+  key3 <- function(cv, y) {
+    labs <- c("Red = scored 0 points", "Yellow = scored 1 point", "Green = scored 2 points")
+    for (i in 0:2) {
+      ball(cv, 0.9 + i * 5.6, y, i, r = 0.22)
+      say(cv, 0.9 + i * 5.6 + 0.45, y, labs[i + 1], 12.5, col = soft, hjust = 0)
+    }
+  }
+
+  # ---- experiments.png ----------------------------------------------------------
+  figure_experiments <- function() {
+    cv <- new_canvas()
+    say(cv, 0.6, 26.2, sprintf("Figure 4. Hypothetical (ideal case, population average known): take %d samples of %d and check each one",
+                               K, n_sample), 23, bold = TRUE, hjust = 0)
+    key3(cv, 25.0)
+
+    dx <- -0.3; dy <- 8.6
+    jar(cv, dx, dy); jar_balls(cv, dx, dy, "colour")
+    say(cv, 5.1, 21.8, sprintf("Population: %d answers", N), 16, bold = TRUE)
+    say(cv, 5.1, 11.0, sprintf("Population average = %.2f points", T_avg), 14, bold = TRUE)
+    star(cv, 5.1, 10.0)
+    say(cv, 5.1, 8.6, sprintf("Each sample: %d answers picked at random,", n_sample), 12.5, col = soft)
+    say(cv, 5.1, 7.95, "put back before the next sample", 12.5, col = soft)
+    add_arrow(cv, 9.8, 16.0, 12.2, 16.0)
+
+    cols <- c(Sample = 13.4, Red = 15.6, Yellow = 17.4, Green = 19.2, Calc = 25.3, Average = 31.0,
+              Gap = 34.4, c1 = 38.4, c2 = 41.6, c3 = 44.8)
+    left <- 12.4; right <- 46.4; hy <- 22.3
+    for (k in c("Sample", "Red", "Yellow", "Green")) say(cv, cols[[k]], hy, k, 12.5, bold = TRUE)
+    say(cv, cols[["Calc"]], hy, "Points  \u00f7  answers", 12.5, bold = TRUE)
+    say(cv, cols[["Average"]], hy, "Sample average", 12.5, bold = TRUE)
+    say(cv, cols[["Gap"]], hy + 0.3, "How far from", 12.5, bold = TRUE)
+    say(cv, cols[["Gap"]], hy - 0.3, sprintf("%.2f?", T_avg), 12.5, bold = TRUE)
+    say(cv, (cols[["c1"]] + cols[["c3"]]) / 2, hy + 0.85, "Within ...", 12.5, bold = TRUE)
+    for (i in 1:3) say(cv, cols[[paste0("c", i)]], hy - 0.1, sprintf("\u00b1%.2f", cs[i]), 12.5, bold = TRUE)
+    add_line(cv, left, hy - 0.6, right, hy - 0.6, col = ink, lwd = 1.2)
+
+    within <- c(0, 0, 0)
+    ry <- hy - 1.25; step <- 0.95
+    for (k in 1:K) {
+      cnt <- c(ex_red[k], ex_yellow[k], ex_green[k])
+      pts <- cnt[2] + 2 * cnt[3]
+      avg <- round2(pts / n_sample)
+      gap <- round(abs(avg - T_avg), 2)
+      if (k %% 2 == 0) add_shape(cv, rect_pts(left, ry - step / 2, right - left, step), "#F6F5F1", NA, lwd = 0)
+      say(cv, cols[["Sample"]], ry, sprintf("%d", k), 12.5)
+      for (v in 0:2) {
+        key <- c("Red", "Yellow", "Green")[v + 1]
+        ball(cv, cols[[key]] - 0.5, ry, v, r = 0.18)
+        say(cv, cols[[key]] + 0.15, ry, sprintf("%d", cnt[v + 1]), 12.5)
+      }
+      say(cv, cols[["Calc"]], ry, sprintf("(%d\u00d70 + %d\u00d71 + %d\u00d72) \u00f7 %d  =  %d \u00f7 %d",
+                                          cnt[1], cnt[2], cnt[3], n_sample, pts, n_sample), 12.5)
+      say(cv, cols[["Average"]], ry, sprintf("%.2f", avg), 13, bold = TRUE)
+      say(cv, cols[["Gap"]], ry, sprintf("%.2f", gap), 12.5)
+      for (i in 1:3) {
+        hit <- gap <= cs[i] + 1e-9
+        within[i] <- within[i] + hit
+        if (hit) tick(cv, cols[[paste0("c", i)]], ry) else cross(cv, cols[[paste0("c", i)]], ry)
+      }
+      ry <- ry - step
+    }
+    add_line(cv, left, ry + step / 2, right, ry + step / 2, col = ink, lwd = 1.2)
+    ty <- ry - 0.25
+    say(cv, cols[["Gap"]] - 1.6, ty, "Total", 13, bold = TRUE, hjust = 0)
+    for (i in 1:3) {
+      say(cv, cols[[paste0("c", i)]], ty, sprintf("%d of %d", within[i], K), 13, bold = TRUE)
+      say(cv, cols[[paste0("c", i)]], ty - 0.7, sprintf("(%d%%)", 100 * within[i] %/% K), 12.5, col = soft)
+    }
+
+    say(cv, 0.6, 6.7, "Result", 15, bold = TRUE, hjust = 0)
+    for (i in 1:3) {
+      yy <- 5.8 - (i - 1) * 1.4
+      say(cv, 0.6, yy, sprintf("%d of %d samples (%d%%)", within[i], K, 100 * within[i] %/% K), 13, bold = TRUE, hjust = 0)
+      say(cv, 0.6, yy - 0.62, sprintf("landed within \u00b1%.2f points of %.2f", cs[i], T_avg), 12.5, hjust = 0)
+    }
+    render(cv, xlim = c(0, 50), ylim = c(-1.4, 27.0), file = "experiments.png", width = 25, height = 14.2, dpi = 100)
+  }
+
+  # ---- reality.png ----------------------------------------------------------------
+  figure_reality <- function() {
+    smp  <- population[sample1]
+    cnt  <- sapply(0:2, function(v) sum(smp == v))
+    pts  <- cnt[2] + 2 * cnt[3]
+    xbar <- pts / n_sample
+    ss   <- sum(cnt * ((0:2) - xbar)^2)
+    var  <- round(ss / (n_sample - 1), 3)                                       # 0.769
+    s    <- round(sqrt(ss / (n_sample - 1)), 3)                                 # 0.877
+    se   <- round(s / sqrt(n_sample) * sqrt((N - n_sample) / (N - 1)), 3)       # 0.117
+    zc   <- round(cs / se, 2)
+    chance <- 2 * pnorm(zc) - 1
+
+    cv <- new_canvas()
+    say(cv, 0.6, 20.4, "Figure 5. Real life: one sample, so a formula does the counting for us", 23, bold = TRUE, hjust = 0)
+    say(cv, 0.6, 19.4, paste("The formula bridges the gap: from just one sample, and without knowing the population average,",
+                             "it gives the same \u201cwithin \u00b1c\u201d chances we could only count in the hypothetical picture."),
+        13.5, col = soft, hjust = 0)
+    key3(cv, 18.3)
+
+    # 1. jar, with our 40 taken out
+    dx <- -0.3; dy <- 3.4
+    jar(cv, dx, dy)
+    for (i in seq_len(N)) {
+      if (i %in% sample1) empty_spot(cv, spots$x[i] + dx, spots$y[i] + dy)
+      else ball(cv, spots$x[i] + dx, spots$y[i] + dy, population[i])
+    }
+    say(cv, 5.1, 16.6, sprintf("Population: N = %d answers", N), 15, bold = TRUE)
+    say(cv, 5.1, 5.9, "Population average \u03bc = ?", 14, bold = TRUE)
+    add_arrow(cv, 9.8, 10.8, 11.2, 10.8)
+
+    # 2. the sample
+    sx <- 11.6
+    say(cv, sx + 2.9, 16.6, sprintf("Sample: n = %d", n_sample), 15, bold = TRUE)
+    srt <- sort(smp)
+    for (i in seq_along(srt)) {
+      r <- (i - 1) %/% 8; cc <- (i - 1) %% 8
+      ball(cv, sx + 0.35 + cc * 0.72, 15.2 - r * 0.72, srt[i], r = 0.29)
+    }
+    for (v in 0:2) {
+      ball(cv, sx + 0.35, 10.9 - v * 0.75, v, r = 0.22)
+      say(cv, sx + 0.8, 10.9 - v * 0.75, sprintf("%d %s", cnt[v + 1], c("red", "yellow", "green")[v + 1]), 13, hjust = 0)
+    }
+    add_arrow(cv, 17.6, 10.8, 19.0, 10.8)
+
+    # 3. the formula: what it means first, then the maths
+    fx <- 19.4
+    add_shape(cv, rrect_pts(fx, 2.0, 13.6, 15.2, 0.3), "#F4F3EE", "#444441", lwd = 1.6)
+    say(cv, fx + 6.8, 16.65, "The formula", 15, bold = TRUE)
+    say(cv, fx + 6.8, 15.85, "Chance that the sample average lands within \u00b1c of the population average", 11.5, col = star_col)
+    say_math(cv, fx + 6.8, 14.85, "P(group('|', bar(x) - mu, '|') <= c) %~~% 2 * Phi(c / SE) - 1", 21)
+    say(cv, fx + 6.8, 13.75, "How much the sample average wobbles from sample to sample", 11.5, col = star_col)
+    say_math(cv, fx + 6.8, 12.75, "SE == frac(s, sqrt(n)) %*% sqrt(frac(N - n, N - 1))", 19)
+    say(cv, fx + 3.6, 11.55, "Sample average", 11.5, col = star_col)
+    say(cv, fx + 9.8, 11.55, "Spread of the sample scores", 11.5, col = star_col)
+    say_math(cv, fx + 3.6, 10.45, "bar(x) == frac(sum(x), n)", 18)
+    say_math(cv, fx + 9.8, 10.45, "s == sqrt(frac(sum((x - bar(x))^2), n - 1))", 18)
+    add_line(cv, fx + 0.6, 9.55, fx + 13.0, 9.55, col = "#D3D1C7", lwd = 1)
+    defs <- list(c("P", "chance"),
+                 c("x", "an answer\u2019s score (0, 1 or 2)"),
+                 c("bar(x)", "sample average"),
+                 c("mu", "population average (unknown)"),
+                 c("s", "spread of the scores in the sample"),
+                 c("SE", "how much sample averages wobble"),
+                 c("c", "how close we want to be (e.g. 0.10)"),
+                 c("Phi", "area under the bell curve (from a table)"),
+                 c("list(n, N)", "sample size, population size"))
+    for (i in seq_along(defs)) {
+      yy <- 8.95 - (i - 1) * 0.72
+      say_math(cv, fx + 1.9, yy, defs[[i]][1], 14, hjust = 1)
+      say(cv, fx + 2.3, yy, defs[[i]][2], 12, col = soft, hjust = 0)
+    }
+    add_arrow(cv, 33.2, 10.8, 34.6, 10.8)
+
+    # 4. the calculations
+    cx <- 35.0
+    say(cv, cx, 16.6, "The calculations", 15, bold = TRUE, hjust = 0)
+    calc <- list(
+      list(15.2, "bar(x)", sprintf("= (%d\u00d70 + %d\u00d71 + %d\u00d72) \u00f7 %d = %d \u00f7 %d = %.2f",
+                                   cnt[1], cnt[2], cnt[3], n_sample, pts, n_sample, xbar)),
+      list(14.2, "s", sprintf("= \u221a[ (%d\u00d7(0\u22121)\u00b2 + %d\u00d7(1\u22121)\u00b2 + %d\u00d7(2\u22121)\u00b2) \u00f7 %d ]",
+                              cnt[1], cnt[2], cnt[3], n_sample - 1)),
+      list(13.45, "", sprintf("= \u221a(%.0f \u00f7 %d) = \u221a%.3f = %.3f", ss, n_sample - 1, var, s)),
+      list(12.45, "SE", sprintf("= %.3f \u00f7 \u221a%d \u00d7 \u221a(%d \u00f7 %d) = %.3f", s, n_sample, N - n_sample, N - 1, se)))
+    for (l in calc) {
+      if (nchar(l[[2]])) say_math(cv, cx + 1.0, l[[1]], l[[2]], 15, hjust = 1)
+      say(cv, cx + 1.25, l[[1]], l[[3]], 12.5, hjust = 0)
+    }
+    add_line(cv, cx, 11.7, 49.4, 11.7, col = "#D3D1C7", lwd = 1)
+    say(cv, cx, 11.0, "Chance of landing within ...", 13.5, bold = TRUE, hjust = 0)
+    for (i in 1:3) {
+      yy <- 9.8 - (i - 1) * 1.5
+      say(cv, cx, yy, sprintf("\u00b1%.2f:", cs[i]), 14, bold = TRUE, hjust = 0)
+      say(cv, cx + 2.2, yy, sprintf("2 \u00d7 \u03a6(%.2f \u00f7 %.3f) \u2212 1 = 2 \u00d7 \u03a6(%.2f) \u2212 1 =", cs[i], se, zc[i]),
+          12.5, hjust = 0)
+      say(cv, cx + 11.4, yy, sprintf("%.0f%%", 100 * chance[i]), 17, bold = TRUE, hjust = 0)
+    }
+    add_line(cv, cx, 4.7, 49.4, 4.7, col = "#D3D1C7", lwd = 1)
+    say(cv, cx, 4.0, "The hypothetical picture counted 65%, 95% and 100%", 12, col = soft, hjust = 0)
+    say(cv, cx, 3.35, "from 20 samples: close to the formula.", 12, col = soft, hjust = 0)
+
+    render(cv, xlim = c(0, 50), ylim = c(1.4, 21.2), file = "reality.png", width = 25, height = 9.9, dpi = 100)
+  }
+
+  figure_experiments()
+  figure_reality()
+})
+
+
+# #############################################################
+# PART 3: simulation table (optional)
+# #############################################################
+if (run_simulation) local({
+  # =============================================================
+  # Table by SIMULATION, compared with the formula
+  #
+  # For each review size n and allowed difference c:
+  #   1) for every population mix (p0, p1, p2) on a 1% grid, draw R samples of n answers
+  #      without replacement (hypergeometric) and count how often the sample average
+  #      lands within +/- c of the true average
+  #   2) re-check the lowest few mixes with many more draws (the lowest of thousands of
+  #      noisy estimates is biased low)
+  #   3) the cell is the lowest hit rate over all mixes = simulated worst case
+  # The formula value is shown underneath each cell for comparison.
+  # Takes a few minutes; progress is printed and results are saved to table_sim.csv.
+  # =============================================================
+  set.seed(1)
+
+  # ---- inputs ----
+  N       <- 1000000
+  target  <- 0.95
+  margins <- c(0.05, 0.10, 0.15, 0.20, 0.25)     # allowed difference, in points
+  n_rows  <- c(25, 50, 75, 100, 150, 200, 250, 500, 750, 1000, 1500, 2000)
+  R       <- 4000                                # draws per mix when screening the grid
+  R_big   <- 200000                              # draws per mix when re-checking
+  n_check <- 5                                   # lowest mixes to re-check, per cell
+  tol     <- 1e-9
+
+  # ---- grid of every population mix ----
+  grid <- expand.grid(p0 = seq(0, 1, by = 0.01), p1 = seq(0, 1, by = 0.01))
+  grid <- grid[grid$p0 + grid$p1 <= 1 + tol, ]
+  grid$K0 <- round(N * grid$p0)
+  grid$K1 <- round(N * grid$p1)
+  grid$K2 <- N - grid$K0 - grid$K1
+  grid$mu <- (grid$K1 + 2 * grid$K2) / N
+  rownames(grid) <- NULL
+
+  # ---- sample averages for one mix (same sampling as the original simulation) ----
+  #   x0 ~ Hypergeometric(K0, K1 + K2, n)
+  #   x1 ~ Hypergeometric(K1, K2, n - x0)
+  #   x2 = n - x0 - x1
+  sample_means <- function(i, n, draws) {
+    x0 <- rhyper(draws, grid$K0[i], grid$K1[i] + grid$K2[i], n)
+    x1 <- rhyper(draws, grid$K1[i], grid$K2[i], n - x0)
+    x2 <- n - x0 - x1
+    (x1 + 2 * x2) / n
+  }
+
+  # ---- the formula (worst case, sigma = 1) ----
+  formula_rate <- function(n, c) 2 * pnorm(c * sqrt(n * (N - 1)) / sqrt(N - n)) - 1
+
+  # ---- simulate every cell ----
+  sim   <- matrix(NA, length(n_rows), length(margins))
+  start <- Sys.time()
+  for (r in seq_along(n_rows)) {
+    n <- n_rows[r]
+
+    # screen: hit rate of every mix, for every margin (same draws for all margins)
+    hits <- t(sapply(seq_len(nrow(grid)), function(i) {
+      err <- abs(sample_means(i, n, R) - grid$mu[i])
+      sapply(margins, function(c) mean(err <= c + tol))
+    }))
+
+    # re-check the lowest mixes with many more draws
+    for (j in seq_along(margins)) {
+      low <- order(hits[, j])[1:n_check]
+      sim[r, j] <- min(sapply(low, function(i)
+        mean(abs(sample_means(i, n, R_big) - grid$mu[i]) <= margins[j] + tol)))
+    }
+
+    elapsed <- as.numeric(difftime(Sys.time(), start, units = "mins"))
+    cat(sprintf("n = %4d done  |  %.1f min elapsed, about %.1f min left\n",
+                n, elapsed, elapsed / r * (length(n_rows) - r)))
+  }
+
+  form <- outer(n_rows, margins, formula_rate)
+
+  results <- data.frame(n = rep(n_rows, length(margins)), c = rep(margins, each = length(n_rows)),
+                        simulated = as.vector(sim), formula = as.vector(form))
+  write.csv(results, "table_sim.csv", row.names = FALSE)
+  cat(sprintf("\nSimulation minus formula: %.1f to %.1f percentage points\n",
+              100 * min(sim - form), 100 * max(sim - form)))
+
+  # =============================================================
+  # The table (same design as the formula table)
+  # =============================================================
+  ink        <- "#191919"
+  soft       <- "#666666"
+  miss_fill  <- "#FBE4E4"
+  reach_fill <- "#E3F2E3"
+  first_fill <- "#B9DFB9"
+  pt  <- function(x) x / .pt
+  fmt <- function(p) ifelse(p > 0.999, ">99.9%", sprintf("%.1f%%", 100 * p))
+
+  # first row in each column that reaches the target, by simulation
+  first_ok <- sapply(seq_along(margins), function(j) {
+    ok <- which(sim[, j] >= target)
+    if (length(ok)) n_rows[min(ok)] else NA
+  })
+
+  n_cols <- 1 + length(margins)
+  row_h  <- 1.0
+  head_h <- 1.5
+  H      <- head_h + row_h * length(n_rows)
+  y_row  <- H - head_h - row_h * (seq_along(n_rows) - 0.5)
+
+  cells <- expand.grid(i = seq_along(n_rows), j = seq_along(margins))
+  cells$x     <- cells$j + 0.5
+  cells$y     <- y_row[cells$i]
+  cells$n     <- n_rows[cells$i]
+  cells$sim   <- sim[cbind(cells$i, cells$j)]
+  cells$form  <- form[cbind(cells$i, cells$j)]
+  cells$first <- !is.na(first_ok[cells$j]) & cells$n == first_ok[cells$j]
+  cells$fill  <- ifelse(cells$first, first_fill, ifelse(cells$sim >= target, reach_fill, miss_fill))
+  cells$face  <- ifelse(cells$first, "bold", "plain")
+  cells$top   <- fmt(cells$sim)
+  cells$bot   <- paste("formula", fmt(cells$form))
+
+  rows <- data.frame(y = y_row, label = paste0(format(n_rows, big.mark = ",", trim = TRUE), " answers"))
+  head <- data.frame(
+    x = 0.5 + 0:length(margins),
+    label = c("In a population of\n1 million, if you\nreview\u2026",
+              sprintf("\u2026the average is\nwithin \u00b1 %.2f points\nof the true average", margins))
+  )
+
+  p <- ggplot() +
+    geom_tile(data = cells, aes(x = x, y = y, fill = fill), width = 1, height = row_h,
+              colour = ink, linewidth = 0.3) +
+    geom_tile(data = rows, aes(x = 0.5, y = y), width = 1, height = row_h,
+              fill = "white", colour = ink, linewidth = 0.3) +
+    geom_tile(data = head, aes(x = x, y = H - head_h / 2), width = 1, height = head_h,
+              fill = "white", colour = ink, linewidth = 0.3) +
+    geom_text(data = cells, aes(x = x, y = y + 0.14 * row_h, label = top, fontface = face),
+              size = pt(20), colour = ink) +
+    geom_text(data = cells, aes(x = x, y = y - 0.23 * row_h, label = bot),
+              size = pt(13), colour = soft) +
+    geom_text(data = rows, aes(x = 0.5, y = y, label = label), size = pt(19), colour = ink) +
+    geom_text(data = head, aes(x = x, y = H - head_h / 2, label = label), size = pt(15),
+              fontface = "bold", colour = ink, lineheight = 1.1) +
+    annotate("rect", xmin = 0, xmax = n_cols, ymin = 0, ymax = H, fill = NA, colour = ink, linewidth = 0.6) +
+    annotate("segment", x = 0, xend = n_cols, y = H - head_h, yend = H - head_h, colour = ink, linewidth = 0.6) +
+    scale_fill_identity() +
+    coord_cartesian(xlim = c(0, n_cols), ylim = c(0, H), expand = FALSE, clip = "off") +
+    labs(
+      title = paste0(
+        "Simulated vs formula: in a population of 1 million answers (each scored 0, 1 or 2),\n",
+        "how often is the sample average \u201cclose enough\u201d?"),
+      caption = paste0(
+        "Large number = simulated worst case (sampling without replacement, every mix of 0/1/2 on a 1% grid). ",
+        "Small number = formula with worst-case spread. Colours follow the simulation.")
+    ) +
+    theme_void() +
+    theme(
+      plot.title.position   = "plot",
+      plot.caption.position = "plot",
+      plot.title   = element_text(face = "bold", colour = ink, size = 23, lineheight = 1.25, margin = margin(b = 20)),
+      plot.caption = element_text(colour = soft, size = 12, hjust = 0, margin = margin(t = 10)),
+      plot.margin  = margin(30, 40, 20, 40),
+      plot.background = element_rect(fill = "white", colour = NA)
+    )
+
+  print(p)
+  ggsave("table_sim_vs_formula.png", p, width = 18, height = 12.6, dpi = 130, bg = "white")
+})
+
+
+# #############################################################
+# PART 4: write the report and turn it into Word and PDF
+# #############################################################
+writeLines(r"---(---
+title: "How many chatbot answers do we need to review each month?"
+author: "[Your name]"
+date: "`r format(Sys.Date(), '%B %Y')`"
+output:
+  pdf_document:
+    toc: true
+  word_document:
+    toc: true
+toc-title: "Contents"
+geometry: margin=2.5cm
+fontsize: 11pt
+---
+
+This note looks at a practical question: how many chatbot answers do we need to review each month to get a reliable picture of how well the chatbot is doing? It covers the background, the method, the results and what I recommend.
+
+\newpage
+
+## 1. Background
+
+Patients ask our chatbot health questions, and it replies with an answer. To keep track of how reliable those answers are, human evaluators review chatbot answers and give each one a score:
+
+- **2**: a good answer
+- **1**: partly good
+- **0**: a poor answer
+
+The chatbot gives around 1 million answers a month. Reviewing all of them every month is not realistic, so only some of them can be reviewed.
+
+\newpage
+
+## 2. Objective
+
+What we want each month is the **average score** across all of the chatbot's answers: a single number that tells us how reliable the chatbot is overall, and that we can follow from month to month.
+
+Because we can only review some of the answers, the main question is:
+
+> **How many answers do we need to review each month so that the average we get is close enough to the true average for the whole month?**
+
+\newpage
+
+## 3. Methodology
+
+This is a classic problem in statistics. When it isn't practical to measure everything, the usual approach is to measure a randomly chosen part of it and use that to draw conclusions about the whole. A few terms help:
+
+- **Population:** everything we want to know about. Here, all of the chatbot's answers in a month.
+- **Sample:** the part we actually look at. Here, the answers that evaluators review.
+- **Average:** the total score divided by the number of answers. The *true average* belongs to the whole population; the *sample average* comes from the reviewed answers only.
+- **Uncertainty:** because the sample is only part of the population, the sample average won't exactly match the true average. Statistics lets us put a range around the sample average, and say how confident we are that the true average falls inside it.
+
+**Three formulas are needed.** Writing $n$ for the number of answers reviewed, $N$ for the number of answers in the month, and $x$ for the score of a reviewed answer:
+
+**Formula 1: the sample average.** Add up the reviewed scores and divide by the number of answers reviewed. This is our estimate of the true average.
+
+$$\bar{x} = \frac{\sum x}{n}$$
+
+**Formula 2: the spread of the scores.** This measures how spread out the reviewed scores are. If they are all similar, $s^2$ is small; if they vary a lot, it is large.
+
+$$s^2 = \frac{\sum (x - \bar{x})^2}{n - 1}$$
+
+**Formula 3: the uncertainty.** This is the "give or take" figure. It gets smaller as we review more answers. The 1.96 is what makes the range right 95 times out of 100, and the $(N - n)/(N - 1)$ part is a small correction for the fact that the same answer can't be picked twice; with 1 million answers a month it is almost exactly 1.
+
+$$\text{Uncertainty} = 1.96 \times \sqrt{\frac{s^2}{n} \times \frac{N - n}{N - 1}}$$
+
+A simple step-by-step example of using these three formulas is given in Appendix 1. Appendix 3 shows what "95 times out of 100" actually means, and how the formula gets us there from a single sample without knowing the true average.
+
+The key point is that a sample has to be chosen **at random**. Then it behaves like a small, fair copy of the population, and the bigger it is, the closer its average tends to be to the true one.
+
+To make this easy to picture, the two figures below show **hypothetical examples**. They imagine a small month of just 138 chatbot answers as marbles in a jar, so that every answer can be shown. The scores in the jar are made up for illustration; they are not real data.
+
+**If we had unlimited resources.** We could review every single answer. We would then know the true average exactly. But this takes as many reviews as there are answers, which is not practical.
+
+![](3_check_everything.png){width=100%}
+
+**Figure 1. Hypothetical example: reviewing every answer.** On the left is the jar with all 138 answers. They are grey because nobody has looked at them yet, so we don't know the average. In the middle, every answer has been reviewed and coloured by its score: red for 0, yellow for 1, green for 2. Underneath, the points are added up: the 138 answers could have earned up to 276 points (2 each), and they received 161. Dividing the points received by the number of answers gives the true average of 1.17 points. On the right, the star marks that number. Because every answer was checked, there is no range around it: the number is exact. The catch is that it took 138 reviews.
+
+**With limited resources.** Instead, we pick some answers at random and review only those. The average of those answers is our estimate of the true average. Because we haven't looked at everything, the estimate comes with a range around it. The more answers we review, the narrower that range becomes.
+
+![](1_real_life.png){width=100%}
+
+**Figure 2. Hypothetical example: reviewing a random sample.** On the left is the same jar. 40 answers have been picked at random and taken out (the dotted empty spots). The rest stay grey: they were never reviewed, so we still don't know the true average. In the middle are the 40 reviewed answers, coloured by score. The 40 answers could have earned up to 80 points (2 each), and they received 41. Dividing the points received by the number of answers gives a sample average of 1.02 points (Formula 1). On the right is what we report: 1.02, give or take 0.22 points (Formulas 2 and 3; worked through in Appendix 1). The bar on the line shows that range. In real life we can't see the true average, but a range worked out this way contains it 95 times out of 100.
+
+> **Each answer only needs to be reviewed once.** Because the goal is the overall average, what matters is reviewing *enough different answers*, not reviewing the same answer several times. One evaluator per answer is enough.
+
+\newpage
+
+## 4. Assumptions
+
+The results below rely on a few assumptions. If any of them doesn't hold, the numbers may not either:
+
+- **Answers are picked at random.** Every answer in the month has the same chance of being reviewed, and an answer is not reviewed twice.
+- **Evaluators are interchangeable.** It shouldn't matter which evaluator reviews an answer: any of them would give it the same score. If some evaluators are consistently stricter or more lenient, that difference ends up in the average.
+- **Scores are given independently.** Each answer is scored on its own merits, without being influenced by the other answers reviewed.
+- **Scores are 0, 1 or 2.** The numbers are worked out for this three-point scale only.
+- **The review is not tiny.** The method is very accurate from around 100 reviewed answers upwards. For very small reviews (a few dozen answers) it is a little too optimistic.
+
+\newpage
+
+## 5. Results
+
+Using standard statistical methods, I derived a formula (see Appendix 2) that tells us how often the sample average will be close to the true average, for different numbers of reviewed answers, in a month of 1 million answers. I then checked the formula against a large computer simulation, where samples were drawn and reviewed thousands of times, and the two agreed.
+
+![](table.png){width=100%}
+
+**Figure 3. How often the sample average lands close to the true average.** Each row is the number of answers reviewed in a month (from 25 up to 2,000). Each column is how close we need the result to be to the true average (from within 0.05 points up to within 0.25 points). Each cell tells us how often we would land that close. Green cells mean we land close enough at least 95 times out of 100; red cells mean we don't. The darker green cell in each column is the smallest number of reviews that gets us there.
+
+For example: if we review 500 answers, our average will be within 0.10 points of the true average 97.5% of the time. If we review only 100 answers, that drops to about 68% of the time.
+
+In short:
+
+- Within 0.25 points: about 75 reviews
+- Within 0.20 points: about 100 reviews
+- Within 0.15 points: about 200 reviews
+- Within 0.10 points: about 500 reviews
+- Within 0.05 points: about 2,000 reviews
+
+**How big is "0.25 points"?** On a scale that only runs from 0 to 2, it is not small. It is an eighth of the whole scale: the difference between an average of 1.25 and 1.50, which could be the difference between "the chatbot is holding steady" and "the chatbot has clearly improved". A wide margin like that may hide real changes from one month to the next. Tighter margins such as 0.10 points give a much clearer picture.
+
+Getting more precise gets expensive quickly: halving how far off we allow ourselves to be takes roughly four times as many reviews.
+
+\newpage
+
+## 6. Recommendations
+
+- **Decide how precise we need to be.** For tracking the chatbot from month to month, being within 0.10 points is a sensible target, which means reviewing about 500 answers a month.
+- **Report the average with its uncertainty.** Each month, use Formula 1 to work out the sample average, Formula 2 for the spread of the scores, and Formula 3 for the uncertainty, then report the result as "average $\pm$ uncertainty" (for example, 1.40 $\pm$ 0.09 points).
+- **Pick the answers at random from across the whole month.** The results only hold if every answer has the same chance of being picked, so we should avoid, for example, only reviewing answers from one week or one type of question.
+- **Each answer only needs to be reviewed once.** Because we are only interested in the overall average, one review per answer is enough. Reviewing more different answers improves the average far more than reviewing the same answers again.
+
+\newpage
+
+## 7. Limitations
+
+These numbers are for one specific goal: estimating the overall average score. Other questions need a different plan:
+
+- **The split of scores.** If we want to know what share of answers scored 0, 1 or 2 (for example, "what percentage of answers are poor?"), that requires a different number of reviews.
+- **Reviewer consistency.** If we want to know whether evaluators agree with each other, the same answers need to be reviewed by more than one person, and that also requires a different number of reviews.
+- **The 0, 1, 2 scale only.** The table is built for scores of 0, 1 or 2. If the scoring scale changes (for example to 1 to 5, or 0 to 10), the formula needs to be updated and the table redone.
+- **Quality of the review itself.** The results assume answers are picked at random and scored consistently. If either of those slips, no sample size will fix it.
+
+\newpage
+
+## Appendix 1: using Formulas 1, 2 and 3
+
+This example uses the hypothetical jar from Figure 2. A population has 138 answers ($N = 138$). We pick 40 at random and review them ($n = 40$). The reviewers find:
+
+- 13 answers scored 0
+- 13 answers scored 1
+- 14 answers scored 2
+
+**Step 1: sample average (Formula 1).** The 40 answers could have earned up to 80 points (2 each).
+
+$$\bar{x} = \frac{\sum x}{n}$$
+
+$$\bar{x} = \frac{[13 \times 0] + [13 \times 1] + [14 \times 2]}{40} = \frac{41}{40} = 1.025$$
+
+**Step 2: spread of the scores (Formula 2).**
+
+$$s^2 = \frac{\sum (x - \bar{x})^2}{n - 1}$$
+
+Each 0 is $(0 - 1.025)^2 = 1.051$ away (squared), and there are 13 of them: 13.66. Each 1 is $(1 - 1.025)^2 = 0.001$, and there are 13 of them: 0.01. Each 2 is $(2 - 1.025)^2 = 0.951$, and there are 14 of them: 13.31.
+
+$$s^2 = \frac{13.66 + 0.01 + 13.31}{40 - 1} = \frac{26.98}{39} = 0.69$$
+
+**Step 3: uncertainty (Formula 3).**
+
+$$\text{Uncertainty} = 1.96 \times \sqrt{\frac{s^2}{n} \times \frac{N - n}{N - 1}}$$
+
+$$\text{Uncertainty} = 1.96 \times \sqrt{\frac{0.69}{40} \times \frac{138 - 40}{138 - 1}} = 1.96 \times \sqrt{0.0173 \times 0.715} = 1.96 \times 0.111 = 0.22$$
+
+**Result:** 1.02 $\pm$ 0.22 points, as shown in Figure 2. The true average of all 138 answers is likely between 0.81 and 1.24 points.
+
+In a real month of 1 million answers, the $(N - n)/(N - 1)$ part is almost exactly 1 and can be left out.
+
+\newpage
+
+## Appendix 2: how many answers to review
+
+For anyone who wants it, this is the formula behind the table (Figure 3). A full step-by-step derivation can be provided on request.
+
+**What each letter stands for**
+
+- $n$ = number of answers to review
+- $N$ = number of answers in the month (here, 1,000,000)
+- $c$ = how close we need to be to the true average, in points (for example, 0.10)
+- $z$ = a number set by how sure we want to be: 1.96 for 95 times out of 100
+- $s$ = how spread out the scores are. For the 0, 1, 2 scale we use $s = 1$, which keeps the result on the safe side whatever the actual mix of scores.
+
+**Number of answers to review**
+
+$$n = \frac{z^2 \times s^2 \times N}{c^2 \times (N - 1) + z^2 \times s^2}$$
+
+Round the result up to the next whole number.
+
+**Example** (within 0.10 points, 95 times out of 100):
+
+$$n = \frac{1.96^2 \times 1^2 \times 1{,}000{,}000}{0.10^2 \times (1{,}000{,}000 - 1) + 1.96^2 \times 1^2} = \frac{3{,}841{,}600}{10{,}003.8} \approx 384 \text{ answers}$$
+
+Each cell of the table uses the same formula, rearranged to give the chance of landing within $c$ points for a chosen number of reviews:
+
+$$P\left(|\bar{x} - \mu| \le c\right) \approx 2\,\Phi\left(\frac{c}{SE}\right) - 1, \qquad SE = \frac{s}{\sqrt{n}} \times \sqrt{\frac{N - n}{N - 1}}$$
+
+where $\mu$ is the true average and $\Phi$ is the area under the bell curve, read from a standard table.
+
+\newpage
+
+## Appendix 3: what "95 times out of 100" means
+
+This appendix uses the same hypothetical jar of 138 answers to show where the "how often we land close" numbers come from.
+
+![](experiments.png){width=100%}
+
+**Figure 4. Hypothetical (ideal case): we know the true average, so we can count.** Because this example is made up, we know the true average of the jar (1.17 points). We take 20 different random samples of 40 answers. For each one, the table shows how many reds, yellows and greens it had, how its average was worked out, and how far that average is from 1.17. A tick means the sample landed within 0.10, 0.20 or 0.30 points of the true average; a cross means it didn't. Adding up the ticks: 13 of the 20 samples (65%) landed within 0.10, 19 (95%) within 0.20, and all 20 within 0.30.
+
+![](reality.png){width=100%}
+
+**Figure 5. Real life: one sample, so a formula does the counting for us.** In practice we never know the true average, and we only review one sample, so we can't count ticks as in Figure 4. The formula bridges this gap. Using only our one sample (Sample 1 from Figure 4: 15 red, 10 yellow, 15 green), it works out the sample average, how spread out the scores are, and how much the average would wobble from sample to sample. From these it gives the chance of landing within each distance: 60% within 0.10, 91% within 0.20, and 99% within 0.30. These are close to what we counted in Figure 4, without repeating the review and without knowing the true average. The same idea, run for many sample sizes (with the safe-side spread described in Appendix 2), produces the table in Figure 3.
+)---", "report.Rmd")
+
+# Word: needs nothing extra
+rmarkdown::render("report.Rmd", output_format = "word_document", envir = new.env())      # -> report.docx
+
+# PDF: needs LaTeX (pdflatex) on the computer
+has_latex <- Sys.which("pdflatex") != "" ||
+  (requireNamespace("tinytex", quietly = TRUE) && tinytex::is_tinytex())
+if (has_latex) {
+  rmarkdown::render("report.Rmd", output_format = "pdf_document", envir = new.env())     # -> report.pdf
+} else {
+  message("\nNo LaTeX on this computer, so only report.docx was made.\n",
+          "For the PDF: open report.docx in Word and Save As PDF, or install LaTeX once with\n",
+          '  install.packages("tinytex"); tinytex::install_tinytex()\n',
+          "then restart R and run this script again.")
+}
+
+setwd(old_wd)
+cat("\nAll done. Files are in:", normalizePath(out_dir), "\n")
