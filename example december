@@ -1,0 +1,419 @@
+# =============================================================
+# EXECUTIVE SUMMARY
+#
+# Copy, paste and run. Everything is saved straight into your working directory
+# (check it with getwd(); change it with setwd() before running). Files with the
+# same names are overwritten, so close any that are open in Word first:
+#
+#   executive_summary_table.png, executive_summary.Rmd, executive_summary.docx
+#   (Word only. For a PDF, open the .docx in Word and use File > Save As > PDF.)
+#
+# Every cell of the table comes from the formula
+#     % = 2 * Phi( c * sqrt( n (N - 1) / (N - n) ) ) - 1
+# which assumes the scores are as spread out as they can be (the hardest case).
+# Every number in the text (500 question-answer pairs, +/- 0.10 points, and so on)
+# is read from the table, so the text always matches the table.
+#
+# Packages: ggplot2, rmarkdown and zip (installed below if missing).
+# =============================================================
+
+
+# ---- inputs ----
+N       <- 100000                                # question-answer pairs in the month (the population)
+target  <- 0.95                                  # we want to land this close at least 95% of the time
+margins <- c(0.05, 0.10, 0.15, 0.20, 0.25)       # how close, in points on the 0 to 2 scale
+n_rows  <- c(100, 150, 200, 250, 500, 750, 1000, 1500, 2000)   # sample sizes (the formula works well from 100)
+include_appendix <- TRUE                         # FALSE leaves out the appendix with the formula
+table_in_word    <- TRUE                         # TRUE: the full table is a real, shaded Word table
+                                                 # FALSE: the full table is a picture
+
+for (p in c("ggplot2", "rmarkdown", "zip")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+library(ggplot2)
+
+
+
+# #############################################################
+# 1. THE FORMULA AND THE TABLE (rows = sample sizes, columns = margins)
+# #############################################################
+
+# chance that the sample average is within +/- c of the population average
+# (sigma = 1 is the largest spread possible with scores of 0, 1 and 2: the hardest case)
+pct_formula <- function(N, n, c, sigma = 1) {
+  2 * pnorm(c * sqrt(n * (N - 1) / (N - n)) / sigma) - 1
+}
+
+tab <- outer(n_rows, margins, function(n, c) pct_formula(N, n, c))
+cat("Table (%):\n"); print(round(100 * tab, 1))
+
+
+# #############################################################
+# 2. THE TABLE PICTURE
+# #############################################################
+ink        <- "#191919"
+miss_fill  <- "#FBE4E4"   # below 95%
+reach_fill <- "#E3F2E3"   # 95% or more
+first_fill <- "#B9DFB9"   # smallest sample size that reaches 95%
+pt <- function(x) x / .pt
+
+# the smallest sample size that reaches the target, for each margin (NA if none does)
+first_ok_of <- function(tab) sapply(seq_along(margins), function(j) {
+  ok <- which(tab[, j] >= target)
+  if (length(ok)) n_rows[min(ok)] else NA
+})
+
+draw_table <- function(tab, title, file) {
+  first_ok <- first_ok_of(tab)
+  w0 <- 1.5                                          # the first column is wider than the others
+  n_cols <- w0 + length(margins); row_h <- 1.0; head_h <- 2.3
+  H     <- head_h + row_h * length(n_rows)
+  y_row <- H - head_h - row_h * (seq_along(n_rows) - 0.5)
+
+  cells <- expand.grid(i = seq_along(n_rows), j = seq_along(margins))
+  cells$x     <- w0 + cells$j - 0.5
+  cells$y     <- y_row[cells$i]
+  cells$n     <- n_rows[cells$i]
+  cells$p     <- tab[cbind(cells$i, cells$j)]
+  cells$first <- !is.na(first_ok[cells$j]) & cells$n == first_ok[cells$j]
+  cells$fill  <- ifelse(cells$first, first_fill, ifelse(cells$p >= target, reach_fill, miss_fill))
+  cells$value <- ifelse(cells$p > 0.999, ">99.9%", sprintf("%.1f%%", 100 * cells$p))
+  cells$face  <- ifelse(cells$first, "bold", "plain")
+
+  rows <- data.frame(y = y_row, label = paste0(format(n_rows, big.mark = ",", trim = TRUE),
+                                                " question-answer\npairs reviewed"))
+  head <- data.frame(
+    x = c(w0 / 2, w0 + seq_along(margins) - 0.5),
+    w = c(w0, rep(1, length(margins))),
+    label = c("If 100,000 questions\nare asked in a month\n(the population) and\na sample of\u2026",
+              sprintf("\u2026the sample\naverage is within\n\u00b1 %.2f points of the\npopulation average", margins)))
+
+  p <- ggplot() +
+    geom_tile(data = cells, aes(x = x, y = y, fill = fill), width = 1, height = row_h, colour = ink, linewidth = 0.3) +
+    geom_tile(data = rows, aes(x = w0 / 2, y = y), width = w0, height = row_h, fill = "white", colour = ink, linewidth = 0.3) +
+    geom_tile(data = head, aes(x = x, y = H - head_h / 2, width = w), height = head_h,
+              fill = "white", colour = ink, linewidth = 0.3) +
+    geom_text(data = cells, aes(x = x, y = y, label = paste(value, "of the time"), fontface = face),
+              size = pt(17), colour = ink) +
+    geom_text(data = rows, aes(x = w0 / 2, y = y, label = label), size = pt(16), colour = ink, lineheight = 0.95) +
+    geom_text(data = head, aes(x = x, y = H - head_h / 2, label = label), size = pt(15),
+              fontface = "bold", colour = ink, lineheight = 1.1) +
+    annotate("rect", xmin = 0, xmax = n_cols, ymin = 0, ymax = H, fill = NA, colour = ink, linewidth = 0.6) +
+    annotate("segment", x = 0, xend = n_cols, y = H - head_h, yend = H - head_h, colour = ink, linewidth = 0.6) +
+    scale_fill_identity() +
+    coord_cartesian(xlim = c(0, n_cols), ylim = c(0, H), expand = FALSE, clip = "off") +
+    labs(title = title) +
+    theme_void() +
+    theme(plot.title.position = "plot",
+          plot.title = element_text(face = "bold", colour = ink, size = 23, lineheight = 1.25, margin = margin(b = 20)),
+          plot.margin = margin(30, 40, 24, 40),
+          plot.background = element_rect(fill = "white", colour = NA))
+  ggsave(file, p, width = 19, height = 9.2, dpi = 130, bg = "white")
+}
+
+table_title <- paste0(
+  "In a population of 100,000 question-answer pairs in a month (each answer scored 0, 1 or 2,\n",
+  "where 2 is best and 0 is worst), how often is the sample average \u201cclose enough\u201d?\n",
+  "(\u00b1 values are points on the 0 to 2 rating scale, not percentage points)")
+draw_table(tab, table_title, "executive_summary_table.png")
+
+
+# the same table as a real Word table (shaded cells, lines between all cells), written in
+# Word's own format (OpenXML). Pandoc passes it straight into the .docx; nothing extra is needed.
+word_table_xml <- function(tab) {
+  first_ok <- first_ok_of(tab)
+  esc <- function(t) gsub(">", "&gt;", gsub("<", "&lt;", gsub("&", "&amp;", t, fixed = TRUE), fixed = TRUE), fixed = TRUE)
+  # one paragraph; lines[1] at size sz, the other lines at size sz2 (sizes are in half-points)
+  para <- function(lines, bold = FALSE, sz = 18, sz2 = sz) {
+    runs <- vapply(seq_along(lines), function(k) {
+      s <- if (k == 1) sz else sz2
+      paste0(if (k > 1) "<w:r><w:br/></w:r>" else "",
+             "<w:r><w:rPr>", if (bold) "<w:b/>" else "", sprintf('<w:sz w:val="%d"/><w:szCs w:val="%d"/>', s, s),
+             '</w:rPr><w:t xml:space="preserve">', esc(lines[k]), "</w:t></w:r>")
+    }, "")
+    paste0('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>',
+           paste(runs, collapse = ""), "</w:p>")
+  }
+  cell <- function(w, fill, lines, bold = FALSE, sz = 18, sz2 = sz)
+    paste0(sprintf('<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="%s"/>', w, fill),
+           '<w:vAlign w:val="center"/></w:tcPr>', para(lines, bold, sz, sz2), "</w:tc>")
+  w0 <- 2250; w <- 1500                              # column widths in twentieths of a point (fits the page)
+  line <- function(side) sprintf('<w:%s w:val="single" w:sz="6" w:space="0" w:color="808080"/>', side)
+  out <- paste0('<w:tbl><w:tblPr>', sprintf('<w:tblW w:w="%d" w:type="dxa"/>', w0 + length(margins) * w),
+                '<w:jc w:val="center"/><w:tblBorders>',
+                paste(sapply(c("top", "left", "bottom", "right", "insideH", "insideV"), line), collapse = ""),
+                '</w:tblBorders><w:tblLayout w:type="fixed"/>',
+                '<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="60" w:type="dxa"/>',
+                '<w:bottom w:w="50" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar></w:tblPr>',
+                '<w:tblGrid>', sprintf('<w:gridCol w:w="%d"/>', w0),
+                paste(rep(sprintf('<w:gridCol w:w="%d"/>', w), length(margins)), collapse = ""), '</w:tblGrid>')
+  # header row
+  hdr <- cell(w0, "FFFFFF", c("If 100,000 questions are", "asked in a month (the", "population) and a",
+                               "sample of\u2026"), TRUE, 16)
+  for (c in margins) hdr <- paste0(hdr, cell(w, "FFFFFF", c("\u2026the sample", "average is within",
+                                                           sprintf("\u00b1 %.2f points of the", c), "population average"), TRUE, 16))
+  out <- paste0(out, "<w:tr><w:trPr><w:tblHeader/></w:trPr>", hdr, "</w:tr>")
+  # one row per sample size
+  for (i in seq_along(n_rows)) {
+    row <- cell(w0, "FFFFFF", c(paste(format(n_rows[i], big.mark = ","), "question-answer"), "pairs reviewed"))
+    for (j in seq_along(margins)) {
+      p     <- tab[i, j]
+      first <- !is.na(first_ok[j]) && n_rows[i] == first_ok[j]
+      fill  <- if (first) "B9DFB9" else if (p >= target) "E3F2E3" else "FBE4E4"
+      value <- if (p > 0.999) ">99.9%" else sprintf("%.1f%%", 100 * p)
+      row <- paste0(row, cell(w, fill, c(value, "of the time"), first, 20, 16))
+    }
+    out <- paste0(out, "<w:tr><w:trPr><w:cantSplit/></w:trPr>", row, "</w:tr>")
+  }
+  paste0(out, "</w:tbl>")
+}
+
+# the title above the Word table (the picture has its title built in)
+word_table_title <- paste0(
+  "**In a population of 100,000 question-answer pairs in a month (each answer scored 0, 1 or 2, where 2 is best ",
+  "and 0 is worst), how often is the sample average \u201cclose enough\u201d?** (\u00b1 values are points on the 0 to 2 ",
+  "rating scale, not percentage points.)")
+
+
+# #############################################################
+# 3. THE SUMMARY TEXT
+#    {{NAME}} marks are filled in from the table.
+# #############################################################
+template <- r"---(---
+title: "How many chatbot question-answer pairs should we review each month?"
+subtitle: "Executive summary, {{DATE}}"
+output: word_document
+---
+
+## Key finding
+
+This work is about estimating the **average reliability of the population** (all of the chatbot's question-answer pairs in a given month) from a **sample** (the question-answer pairs that are actually reviewed in that month), by determining a **sample size** that is sufficient to do this reliably. The population covers all question-answer pairs on all topics together. (The same approach can later be extended to individual topics.)
+
+If 100,000 questions are asked in a month (a **population** of 100,000 question-answer pairs), a random **sample** of about **{{N10}} question-answer pairs reviewed in that month** is enough to estimate the **population average** (the average rating we would get if every question-answer pair in the population for that month could be reviewed) to within **$\pm$ 0.10 points** (points on the 0 to 2 rating scale, not percentage points), 95 times out of 100. **Each question-answer pair in the sample only needs to be reviewed by one evaluator.**
+
+## Background
+
+Patients ask our chatbot health questions, and we want to know how reliable its answers are overall. Each question and the chatbot's answer to it make up one **question-answer pair**. To measure reliability, a rating scale was created: evaluators read each question-answer pair and score the answer **2** (good), **1** (partly good) or **0** (poor).
+
+Many thousands of questions are asked every month, far too many for evaluators to rate them all. Instead, evaluators review a smaller number of question-answer pairs picked at random, and use their ratings to estimate what the rating would be for all of them. Four terms are used throughout this summary to describe this:
+
+- **Population:** all the question-answer pairs in a month.
+- **Sample:** the question-answer pairs from the population that evaluators actually review in that month.
+- **Sample average:** the average rating of the question-answer pairs in the sample.
+- **Population average:** the average rating we would get if every question-answer pair in the population for that month could have been reviewed. It is never actually seen; the sample average is used to estimate it.
+
+Rating is inherently subjective and evaluators may disagree; this is expected and allowed for.
+
+**Our task is to determine the sample size (the number of question-answer pairs to review) needed each month to reliably estimate the population average for that month, while keeping the sample size (and so the evaluators' effort) as small as possible.**
+
+**All calculations assume a population of 100,000 question-answer pairs a month (100,000 questions asked).**
+
+## How we worked it out
+
+{{METHOD}} Populations can differ a lot from month to month: from mostly poor to mostly good answers, and from very similar to very mixed scores. The calculation takes all of these possible populations into account and finds the smallest sample size that is enough for every one of them, so the result holds whatever the population average turns out to be in a given month. {{EXTRA}} **A detailed report has been prepared** with the full method, results and limitations.
+
+## How big does the sample need to be?
+
+If 100,000 questions are asked in a month (a population of 100,000 question-answer pairs), the middle column shows how close the sample average will be to the population average, at least 95 times out of 100 (each row is a dark green cell in the full table further below). Margins are in **points on the 0 to 2 scale, not percentage points**.
+
+| Population of 100,000 question-answer pairs: sample size | 95% of the time, the sample average is within | Interpretation |
+|:-------------------------:|:----------------------------------------:|:------------------------------|
+| {{N20}} pairs reviewed | $\pm$ 0.20 points of the population average | low effort, low precision |
+| {{N10}} pairs reviewed | $\pm$ 0.10 points of the population average | moderate effort, moderate precision |
+| {{N05}} pairs reviewed | $\pm$ 0.05 points of the population average | high effort, high precision |
+
+How can we say this without knowing the population average? Imagine that, in the same month, many different teams each picked their own random sample of {{N10}} question-answer pairs from the **same** population and worked out their sample average. They would not all get the same result: each team's sample average would be slightly different, just because of which question-answer pairs from the population happened to end up in its sample. The important point is that we can work out in advance **how much** these sample averages differ from one another. {{HOW}} This is how we know that about 95 out of 100 of these teams would get a sample average within $\pm$ 0.10 points of the population average, even though nobody knows what the population average is.
+
+In real life there is only one team, one population and one sample of {{N10}} question-answer pairs each month. So the 95% describes the method (picking a random sample of {{N10}} question-answer pairs from the month's population and using the sample average as the estimate of the population average), not any single month. We cannot tell whether a particular month's sample average is one of the 95 or one of the 5. What we can say is that, if the method is used month after month, about 95 out of every 100 monthly sample averages will be within $\pm$ 0.10 points of that month's population average, and the rare exceptions will usually be only slightly further away.
+
+## Recommendations
+
+1. **Each month, review a random sample of about {{N10}} question-answer pairs** picked from that month's whole population (all of the month's question-answer pairs and topics).
+2. **Use one evaluator per question-answer pair in the sample.** Reviewing a new question-answer pair from the population adds more information than a second review of a question-answer pair already in the sample.
+3. **Report the sample average with its range,** for example "1.40 $\pm$ {{EXAMPLE_MARGIN}} points" (points on the 0 to 2 scale, not percentage points), as the estimate of the population average for that month.
+4. **Keep the evaluation team as similar as possible from month to month.** The same people will not always be available, so aim for evaluators with similar backgrounds (for example, similar clinical knowledge, training and work experience), so that months can be compared fairly.
+
+## The full results
+
+The table below is the main result of this work. It answers one question: **if 100,000 questions are asked in a month (a population of 100,000 question-answer pairs), for a given sample size, how often will the sample average land close enough to the population average?** Each row is a sample size (100 to 2,000 question-answer pairs reviewed in a month; {{START_NOTE}}), each column is how close the sample average needs to be to the population average (within $\pm$ 0.05 to $\pm$ 0.25 points on the 0 to 2 rating scale, **not percentage points**), and each cell is how often the sample average would be that close. We aim for at least 95% of the time:
+
+- **Red:** below 95%, not enough.
+- **Light green:** 95% or more.
+- **Dark green:** the smallest sample size in the table that reaches 95%.
+
+For example, the dark green cell in the $\pm$ 0.10 points column is at a sample size of {{N10}} question-answer pairs ({{P10}}), which is where our recommendation comes from.
+
+{{TABLE_BLOCK}}
+
+## Assumptions
+
+- **A population of 100,000 question-answer pairs a month** (100,000 questions asked). All calculations use this population size.
+- **The sample is picked at random** from the month's whole population (all topics), so every question-answer pair in the population has the same chance of being in the sample.
+- **A standardized rating scale.** A clear, standardized scale needs to be developed, with written guidance on what counts as a 0, 1 or 2, so that evaluators score the question-answer pairs in the sample as consistently as possible.
+- **Scores of 0, 1 or 2.** The numbers are worked out for this scale only.
+
+## Limitations
+
+- **One overall population average across all topics.** Reliable averages for individual topics (for example, medications versus symptoms) need a different analysis and larger samples.
+- **The population average only.** Questions such as "what percentage of question-answer pairs in the population are rated poor?" or "do our evaluators agree?" need a different plan.
+- **How evaluators work is not taken into account.** For example, fatigue (scoring differently after many reviews in a row) or gradual changes in how strictly someone scores over time. Spreading the sample across evaluators and across the month, with breaks, helps limit these effects.
+- **A 3-point scale with scores of 0, 1 and 2.** The results apply to this scale only. A different scale (for example, 1 to 5) needs new calculations.
+- **A population of 100,000 question-answer pairs a month.** The numbers barely change for any population above about 10,000 question-answer pairs a month, but they must be recalculated if the monthly population is very different in size.
+{{APPENDIX}})---"
+
+appendix_template <- r"---(
+\newpage
+
+## Appendix: the formula
+
+Each percentage in the table is worked out with this formula. The formula gives a **probability**, a number between 0 and 1; **multiply it by 100% to get the percentage** shown in the table (for example, 0.975 $\times$ 100% = 97.5%, not 0.975%).
+
+$$P(n, N, c) \;=\; 2\,\Phi\!\left(c\,\sqrt{\frac{n\,(N-1)}{N-n}}\right) - 1$$
+
+- $P(n, N, c)$ = the **probability** that the sample average of a random **sample** of $n$ question-answer pairs is within $\pm\,c$ points of the population average of a **population** of $N$ question-answer pairs. It is a number between 0 and 1; multiply by 100% to get the percentage of the time.
+- $N$ = **population** size: the number of question-answer pairs in the month (100,000).
+- $n$ = **sample** size: the number of question-answer pairs reviewed in the month.
+- $c$ = how close the sample average needs to be to the population average, in **points on the 0 to 2 rating scale, not percentage points** (for example, $c$ = 0.10 means within 0.10 points).
+- $\Phi$ = the area under the bell curve (the standard normal distribution) up to the number in brackets. It can be read from a z table, or worked out with `pnorm()` in R or `NORM.S.DIST(x, TRUE)` in Excel.
+
+The formula assumes the scores in the population are as spread out as they can be on the 0 to 2 scale. This is the hardest case: any other population gives a higher percentage, so the result holds for every possible population. The formula is a close approximation for samples of 100 question-answer pairs or more (n $\geq$ 100), which is why the table starts at 100. A full step-by-step derivation of the formula can be presented later if of interest.
+
+**To try it in Excel,** type these into four cells. Cell A4 gives the probability {{A5_DEC}}, which is {{A5}} (multiply by 100%, or format the cell as a percentage); change A1 to A3 to try other combinations.
+
+| Cell | Type this | What it is |
+|:----:|:------------------------------------------------|:----------------------|
+| A1 | `100000` | population size, $N$ |
+| A2 | `{{A_N_PLAIN}}` | sample size, $n$ |
+| A3 | `0.10` | how close, $c$ (in points, not %) |
+| A4 | `=2*NORM.S.DIST(A3*SQRT(A2*(A1-1)/(A1-A2)),TRUE)-1` | the final answer, $P(n, N, c)$, as a probability between 0 and 1 |
+
+**Worked example** (population $N$ = 100,000, sample $n$ = {{A_N}}, $c$ = 0.10 points):
+
+**Step 1.** Work out the part inside the square root, first in symbols, then with the numbers:
+
+$$\frac{n\,(N-1)}{N-n} \;=\; \frac{ {{A_N_PLAIN}} \times (100000-1)}{100000-{{A_N_PLAIN}}} \;=\; {{A1}}$$
+
+**Step 2.** Take the square root:
+
+$$\sqrt{\frac{n\,(N-1)}{N-n}} \;=\; \sqrt{ {{A1}} } \;=\; {{A2}}$$
+
+**Step 3.** Multiply by $c$:
+
+$$c\,\sqrt{\frac{n\,(N-1)}{N-n}} \;=\; 0.10 \times {{A2}} \;=\; {{A3}}$$
+
+**Step 4.** Find $\Phi$ of this number, the area under the bell curve up to {{A3}}. This comes from Excel, `=NORM.S.DIST({{A3}},TRUE)` (or from a z table):
+
+$$\Phi({{A3}}) \;=\; {{A4}}$$
+
+**Step 5.** Multiply by 2:
+
+$$2\,\Phi({{A3}}) \;=\; 2 \times {{A4}} \;=\; {{A4X2}}$$
+
+**Step 6.** Subtract 1:
+
+$$P({{A_N_PLAIN}},\ 100000,\ 0.10) \;=\; 2\,\Phi({{A3}}) - 1 \;=\; {{A4X2}} - 1 \;=\; {{A5_DEC}}$$
+
+**Step 7.** This is a probability. Multiply by 100% to get the percentage:
+
+$${{A5_DEC}} \times 100\% \;=\; {{A5_TEX}}$$
+
+So a random sample of {{A_N}} question-answer pairs from a population of 100,000 lands within $\pm$ 0.10 points of the population average about {{A5}} of the time.
+)---"
+
+# replaces each {{NAME}} mark with its value, exactly as written (backslashes in the
+# maths are kept as they are)
+fill_in <- function(text, values, check = TRUE) {
+  for (k in names(values)) {
+    key <- paste0("{{", k, "}}"); value <- as.character(values[[k]])
+    repeat {
+      pos <- regexpr(key, text, fixed = TRUE)
+      if (pos < 0) break
+      text <- paste0(substr(text, 1, pos - 1), value, substr(text, pos + nchar(key), nchar(text)))
+    }
+  }
+  if (check && grepl("{{", text, fixed = TRUE)) stop("A {{...}} mark was not filled in.")
+  text
+}
+n_text <- function(n) if (is.na(n)) "more than 2,000" else format(n, big.mark = ",", trim = TRUE)
+
+# Word: a style file with lines between all table rows and columns, and plain black headings.
+# It starts from pandoc's own default style file and changes only those styles.
+make_word_style <- function(out = file.path(tempdir(), "table_style.docx")) {
+  rmarkdown::find_pandoc()
+  pandoc <- tryCatch(rmarkdown::pandoc_exec(), error = function(e) Sys.which("pandoc"))
+  tmp <- tempfile("ref"); dir.create(tmp)
+  ref <- file.path(tmp, "ref.docx")
+  system2(pandoc, c("-o", shQuote(ref), "--print-default-data-file", "reference.docx"))
+  unzip(ref, exdir = file.path(tmp, "x"))
+  f  <- file.path(tmp, "x", "word", "styles.xml")
+  st <- rawToChar(readBin(f, "raw", file.size(f)))
+  line <- function(side) sprintf('<w:%s w:val="single" w:sz="6" w:space="0" w:color="808080"/>', side)
+  borders <- paste0("<w:tblBorders>", paste(sapply(c("top", "left", "bottom", "right", "insideH", "insideV"), line),
+                                            collapse = ""), "</w:tblBorders>")
+  margins_xml <- paste0('<w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="60" w:type="dxa"/>',
+                        '<w:bottom w:w="40" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>')
+  st2 <- sub('(?s)(w:styleId="Table">.*?)<w:tblCellMar>.*?</w:tblCellMar>',
+             paste0("\\1", borders, margins_xml), st, perl = TRUE)
+  if (identical(st2, st)) stop("table style not found")
+  m <- gregexpr('(?s)<w:style [^>]*w:styleId="(Heading[0-9]|Title|Subtitle)">.*?</w:style>', st2, perl = TRUE)
+  regmatches(st2, m) <- list(gsub(' w:theme(Color|Shade|Tint)="[^"]*"', "",
+                                  gsub('w:color w:val="[0-9A-Fa-f]{6}"', 'w:color w:val="000000"', regmatches(st2, m)[[1]])))
+  writeBin(charToRaw(st2), f)
+  zip::zip(normalizePath(out, mustWork = FALSE),
+           files = list.files(file.path(tmp, "x"), recursive = TRUE, all.files = TRUE), root = file.path(tmp, "x"))
+  out
+}
+word_style <- tryCatch(make_word_style(), error = function(e) {
+  message("Could not make the Word style (", conditionMessage(e), "); tables will use Word's plain style.")
+  NULL
+})
+
+
+# #############################################################
+# 4. WRITE AND RENDER
+# #############################################################
+ok <- first_ok_of(tab)
+n_at <- function(c) ok[match(round(c, 2), round(margins, 2))]
+n10  <- n_at(0.10)
+p10  <- if (is.na(n10)) "" else sprintf("%.1f%%", 100 * tab[match(n10, n_rows), match(0.10, margins)])
+# the "plus or minus" to report with n10 question-answer pairs (hardest case, 95%)
+ex_margin <- if (is.na(n10)) "0.10" else
+  sprintf("%.2f", qnorm(0.975) / sqrt(n10) * sqrt((N - n10) / (N - 1)))
+
+# the appendix: the formula, with a worked example for the recommended sample size
+appendix <- ""
+if (include_appendix) {
+  an <- if (is.na(n10)) 500 else n10
+  s1 <- an * (N - 1) / (N - an); s2 <- sqrt(s1); s3 <- 0.10 * s2; s4 <- pnorm(s3)
+  appendix <- fill_in(appendix_template, list(
+    A_N = n_text(an), A_N_PLAIN = an, A_NN = format(N - an, big.mark = ","),
+    A5_DEC = sprintf("%.3f", 2 * s4 - 1), A4X2 = sprintf("%.4f", 2 * s4), A5_TEX = sprintf("%.1f\\%%", 100 * (2 * s4 - 1)),
+    A1 = sprintf("%.2f", s1), A2 = sprintf("%.2f", s2), A3 = sprintf("%.2f", s3),
+    A4 = sprintf("%.4f", s4), A5 = sprintf("%.1f%%", 100 * (2 * s4 - 1))))
+}
+
+picture_block <- "![](executive_summary_table.png){width=100%}"
+word_block    <- if (table_in_word) paste0(word_table_title, "\n\n```{=openxml}\n", word_table_xml(tab), "\n```") else picture_block
+
+rmd <- fill_in(template, list(
+  APPENDIX = appendix, DATE = format(Sys.Date(), "%B %Y"),
+  METHOD = paste("We used a standard statistical formula that gives how close the sample average of a random",
+                 "sample is likely to be to the population average, for any sample size."),
+  EXTRA  = paste("The formula works well for samples of 100 question-answer pairs or more, which is why",
+                 "the table starts at 100.",
+                 if (include_appendix) "The formula is shown in the Appendix; a full derivation can be presented later if of interest."
+                 else "The formula, and a full derivation of it, can be presented later if of interest."),
+  HOW    = paste("That depends on the sample size and on how spread out the scores are, not on the population",
+                 "average itself, and the formula works it out directly."),
+  START_NOTE = "the table starts at 100 because the formula works well for samples of 100 or more",
+  N20 = n_text(n_at(0.20)), N10 = n_text(n10), N05 = n_text(n_at(0.05)),
+  P10 = p10, EXAMPLE_MARGIN = ex_margin), check = FALSE)   # {{TABLE_BLOCK}} is filled in below
+
+# write the file as UTF-8 so that symbols such as \u00b1 come out right on every computer
+write_utf8 <- function(text, file) writeLines(enc2utf8(text), file, useBytes = TRUE)
+
+# Word: the table as a real Word table (or the picture if table_in_word is FALSE)
+write_utf8(fill_in(rmd, list(TABLE_BLOCK = word_block)), "executive_summary.Rmd")
+word_opts <- if (is.null(word_style)) list() else list(reference_docx = word_style)
+rmarkdown::render("executive_summary.Rmd", output_format = "word_document", output_options = word_opts, envir = new.env())
+
+
+message("Done. Files are in: ", getwd())
