@@ -1,0 +1,726 @@
+# =============================================================
+# EXECUTIVE SUMMARY
+#
+# Copy, paste and run. Everything is saved straight into your working directory
+# (check it with getwd(); change it with setwd() before running). Files with the
+# same names are overwritten, so close any that are open in Word first:
+#
+#   appendix_figure1.png, appendix_figure2.png  (bell curves for Appendix 1, made first)
+#   executive_summary.Rmd, executive_summary.docx
+#   (Word only. For a PDF, open the .docx in Word and use File > Save As > PDF.)
+#
+# Every cell of the table comes from the formula
+#     % = 2 * Phi( c * sqrt( n (N - 1) / (N - n) ) ) - 1
+# which assumes the scores are as spread out as they can be (the hardest case).
+# Every number in the text (500 question-answer pairs, +/- 0.10 points, and so on)
+# is read from the table, so the text always matches the table.
+#
+# Packages: ggplot2, rmarkdown and zip (installed below if missing).
+# =============================================================
+
+
+# ---- inputs ----
+N       <- 100000                                # question-answer pairs in the month (the population)
+target  <- 0.95                                  # we want to land this close at least 95% of the time
+margins <- c(0.05, 0.10, 0.15, 0.20, 0.25)       # how close, in points on the 0 to 2 scale
+n_rows  <- c(100, 150, 200, 250, 500, 750, 1000, 1500, 2000)   # sample sizes (the formula works well from 100)
+include_appendix <- TRUE                         # FALSE leaves out both appendices
+# page numbers for the typed contents list. Word decides where pages break, so after the
+# first run, open executive_summary.docx, check these against it, fix them here and run again
+# (or simply edit the numbers in Word).
+contents_pages <- c(
+  "1. Key finding" = 3, "2. Background" = 3, "3. Methodology" = 4,
+  "3a. Allowing for the maximum variation in scores" = 4,
+  "3b. Sample size and precision" = 5,
+  "3c. Interpreting the 95% level" = 5,
+  "4. Results" = 5, "4a. Interpretation of Table 2" = 6, "4b. Recommended sample size" = 6,
+  "5. Assumptions" = 6, "6. Limitations" = 7, "7. Recommendations" = 7, "8. Conclusion" = 7,
+  "Appendix 1: the formula behind Table 2, and how to use it" = 9,
+  "Appendix 2: calculating the sample average and its uncertainty each month" = 12,
+  "Appendix 3: the most variation possible (the worst case), and how the formula behaves" = 15)
+example_counts   <- c(75, 150, 275)               # Appendix 2 example: how many in the sample scored 0, 1 and 2
+
+for (p in c("ggplot2", "rmarkdown", "zip")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+library(ggplot2)
+
+
+
+# #############################################################
+# 1. THE FORMULA AND THE TABLE (rows = sample sizes, columns = margins)
+# #############################################################
+
+# chance that the sample average is within +/- c of the population average
+# (sigma = 1 is the largest spread possible with scores of 0, 1 and 2: the hardest case)
+pct_formula <- function(N, n, c, sigma = 1) {
+  2 * pnorm(c * sqrt(n * (N - 1) / (N - n)) / sigma) - 1
+}
+
+tab <- outer(n_rows, margins, function(n, c) pct_formula(N, n, c))
+cat("Table (%):\n"); print(round(100 * tab, 1))
+
+
+# the smallest sample size that reaches the target, for each margin (NA if none does)
+first_ok_of <- function(tab) sapply(seq_along(margins), function(j) {
+  ok <- which(tab[, j] >= target)
+  if (length(ok)) n_rows[min(ok)] else NA
+})
+
+
+
+
+# the same table as a real Word table (shaded cells, lines between all cells), written in
+# Word's own format (OpenXML). Pandoc passes it straight into the .docx; nothing extra is needed.
+word_table_xml <- function(tab) {
+  first_ok <- first_ok_of(tab)
+  esc <- function(t) gsub(">", "&gt;", gsub("<", "&lt;", gsub("&", "&amp;", t, fixed = TRUE), fixed = TRUE), fixed = TRUE)
+  # one paragraph; lines[1] at size sz, the other lines at size sz2 (sizes are in half-points)
+  para <- function(lines, bold = FALSE, sz = 18, sz2 = sz) {
+    runs <- vapply(seq_along(lines), function(k) {
+      s <- if (k == 1) sz else sz2
+      paste0(if (k > 1) "<w:r><w:br/></w:r>" else "",
+             "<w:r><w:rPr>", if (bold) "<w:b/>" else "", sprintf('<w:sz w:val="%d"/><w:szCs w:val="%d"/>', s, s),
+             '</w:rPr><w:t xml:space="preserve">', esc(lines[k]), "</w:t></w:r>")
+    }, "")
+    paste0('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>',
+           paste(runs, collapse = ""), "</w:p>")
+  }
+  cell <- function(w, fill, lines, bold = FALSE, sz = 18, sz2 = sz)
+    paste0(sprintf('<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="%s"/>', w, fill),
+           '<w:vAlign w:val="center"/></w:tcPr>', para(lines, bold, sz, sz2), "</w:tc>")
+  w0 <- 2250; w <- 1500                              # column widths in twentieths of a point (fits the page)
+  line <- function(side) sprintf('<w:%s w:val="single" w:sz="6" w:space="0" w:color="808080"/>', side)
+  out <- paste0('<w:tbl><w:tblPr>', sprintf('<w:tblW w:w="%d" w:type="dxa"/>', w0 + length(margins) * w),
+                '<w:jc w:val="center"/><w:tblBorders>',
+                paste(sapply(c("top", "left", "bottom", "right", "insideH", "insideV"), line), collapse = ""),
+                '</w:tblBorders><w:tblLayout w:type="fixed"/>',
+                '<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="60" w:type="dxa"/>',
+                '<w:bottom w:w="50" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar></w:tblPr>',
+                '<w:tblGrid>', sprintf('<w:gridCol w:w="%d"/>', w0),
+                paste(rep(sprintf('<w:gridCol w:w="%d"/>', w), length(margins)), collapse = ""), '</w:tblGrid>')
+  # header row
+  hdr <- cell(w0, "FFFFFF", c("If 100,000 questions are", "asked in a month (the", "population) and a",
+                               "sample of\u2026"), TRUE, 16)
+  for (c in margins) hdr <- paste0(hdr, cell(w, "FFFFFF", c("\u2026the sample", "average is within",
+                                                           sprintf("\u00b1 %.2f points of the", c), "population average"), TRUE, 16))
+  out <- paste0(out, "<w:tr><w:trPr><w:tblHeader/></w:trPr>", hdr, "</w:tr>")
+  # one row per sample size
+  for (i in seq_along(n_rows)) {
+    row <- cell(w0, "FFFFFF", c(paste(format(n_rows[i], big.mark = ","), "question-answer"), "pairs reviewed"))
+    for (j in seq_along(margins)) {
+      p     <- tab[i, j]
+      first <- !is.na(first_ok[j]) && n_rows[i] == first_ok[j]
+      fill  <- if (first) "B9DFB9" else if (p >= target) "E3F2E3" else "FBE4E4"
+      value <- if (p > 0.999) ">99.9%" else sprintf("%.1f%%", 100 * p)
+      row <- paste0(row, cell(w, fill, c(value, "of the time"), first, 20, 16))
+    }
+    out <- paste0(out, "<w:tr><w:trPr><w:cantSplit/></w:trPr>", row, "</w:tr>")
+  }
+  paste0(out, "</w:tbl>")
+}
+
+# the title above Table 2
+word_table_title <- paste0(
+  "**Table 2. In a population of 100,000 question-answer pairs in a month (each answer scored 0, 1 or 2, where 2 is best ",
+  "and 0 is worst), how often is the sample average \u201cclose enough\u201d?** (\u00b1 values are points on the 0 to 2 ",
+  "rating scale, not percentage points.)")
+
+
+# #############################################################
+# 3. THE SUMMARY TEXT
+#    {{NAME}} marks are filled in from the table.
+# #############################################################
+template <- r"---(---
+title: "How many chatbot question-answer pairs should be reviewed each month?"
+subtitle: "Executive summary"
+author: "[Your name]"
+date: "{{DATE}}"
+output: word_document
+---
+
+\newpage
+
+**Contents**
+
+{{CONTENTS}}
+
+\newpage
+
+## 1. Key finding
+
+This work is about estimating the **average reliability of the population** (all of the chatbot's question-answer pairs in a given month) from a **sample** (the question-answer pairs that are actually reviewed in that month), by determining a **sample size** that is sufficient to do this reliably. The population covers all question-answer pairs on all topics together. (The same approach can later be extended to individual topics.)
+
+If 100,000 questions are asked in a month (a **population** of 100,000 question-answer pairs), a random **sample** of about **{{N10}} question-answer pairs reviewed in that month** is enough to estimate the **population average** (the average rating that would be obtained if every question-answer pair in the population for that month could be reviewed) to within **$\pm$ 0.10 points** (points on the 0 to 2 rating scale, not percentage points), 95 times out of 100. **Each question-answer pair in the sample only needs to be reviewed by one evaluator.**
+
+The calculation allows for the most variation in scores that a population could possibly have (the hardest situation in which to estimate the population average; see 3a). Whatever the question-answer pairs are like in a given month, the estimate will therefore be at least this precise, and usually more so.
+
+## 2. Background
+
+Patients ask the chatbot health questions, and the goal is to know how reliable its answers are overall. Each question and the chatbot's answer to it make up one **question-answer pair**. To measure reliability, a rating scale was created: evaluators read each question-answer pair and score the answer **2** (good), **1** (partly good) or **0** (poor). **Only the answer in each question-answer pair is rated:** the question gives the context needed to judge the answer, but is not scored itself. For example:
+
+- **Question:** "I have had a cough for a few days. Do I need to go to the hospital?"
+- **Chatbot's answer:** "No, you do not need to go to the hospital for a cough."
+- **Evaluator's score: 1 (partly good).** The answer is reassuring and right for most people, but it does not say when a cough does need urgent care (for example, trouble breathing or chest pain).
+
+Many thousands of questions are asked every month, far too many for evaluators to rate them all. Instead, evaluators review a smaller number of question-answer pairs picked at random, and their ratings are used to estimate what the rating would be for all of them. Five terms are used throughout this summary to describe this:
+
+1. **Population:** all the question-answer pairs in a month (assumed to be 100,000).
+2. **Population average:** the average rating that would be obtained if every question-answer pair in the population for that month could be reviewed. This is what the chatbot's reliability really is, but it is never actually seen, because the population is far too big to review in full.
+3. **Sample:** the question-answer pairs picked at random from the population and reviewed by evaluators in that month.
+4. **Sample average:** the average rating of the question-answer pairs in the sample. It is used as the estimate of the population average.
+5. **Uncertainty of the sample average:** the "plus or minus" around the sample average (in points on the 0 to 2 scale, not percentage points). It shows how far the sample average is likely to be from the population average: a range of sample average $\pm$ uncertainty contains the population average 95 times out of 100.
+
+
+Each month, the result is worked out from the sample with three simple formulas. Write $k_0$, $k_1$ and $k_2$ for the numbers of question-answer pairs in the sample that scored 0, 1 and 2, so that the sample size is $n = k_0 + k_1 + k_2$, and $N$ for the population size (100,000). Then:
+
+**1. The sample average** (the estimate of the population average):
+
+$$\bar{x} \;=\; \frac{(0 \times k_0) + (1 \times k_1) + (2 \times k_2)}{n}$$
+
+**2. The spread of the scores in the sample:**
+
+$$s^2 \;=\; \frac{\big[(0 \times k_0) + (1 \times k_1) + (4 \times k_2)\big] - n \times \bar{x}^2}{n - 1}$$
+
+**3. The uncertainty** (the "plus or minus", in points on the 0 to 2 scale, not percentage points):
+
+$$\text{Uncertainty} \;=\; 1.96 \times \sqrt{\frac{s^2}{n} \times \frac{N-n}{N-1}}$$
+
+The result reported for the month is $\bar{x} \pm \text{Uncertainty}$ points. For more information, including where these formulas come from, a worked example and how to do the same calculation in Excel, see Appendix 2.
+
+Rating is inherently subjective and evaluators may disagree; this is expected and allowed for.
+
+**The task is to determine the sample size (the number of question-answer pairs to review) needed each month to reliably estimate the population average for that month, while keeping the sample size (and so the evaluators' effort) as small as possible.**
+
+**All calculations assume a population of 100,000 question-answer pairs a month (100,000 questions asked).**
+
+## 3. Methodology
+
+{{METHOD}} Populations can differ a lot from month to month, for reasons largely outside the team's control: patients may ask more difficult or unusual questions, the mix of topics can shift (for example, during flu season or after a news story about a medication), new patients may phrase questions differently, and changes to the chatbot or the information it draws on can make its answers better or worse. As a result, a month's population can range from mostly poor to mostly good answers, and from very similar to very mixed scores. The calculation takes all of these possible populations into account and finds the smallest sample size that is enough for every one of them, so the result holds whatever the population average turns out to be in a given month. {{EXTRA}} **A detailed report has been prepared** with the full method, results and limitations.
+
+### 3a. Allowing for the maximum variation in scores
+
+How close the sample average is likely to be to the population average depends on two things: the sample size, and how much the scores in the population vary from one question-answer pair to another. If the scores varied very little (for example, if almost every question-answer pair scored 2), every random sample would look much like the population, and even a small sample would give a sample average very close to the population average. The more the scores vary, the more one random sample can differ from another, just because of which question-answer pairs happen to be picked, and the larger the sample needs to be to pin down the population average. How much the scores vary is a property of the month's population, which cannot be seen in advance, and it can change from month to month. Rather than guess it, the calculation uses the most variable population that is possible on a 0 to 2 scale: half the question-answer pairs scoring 0 and half scoring 2, where every score is as far from the average as it can be. All the numbers below, in Table 1 and in Table 2, are worked out for this worst case. Any real population will vary less, so in practice the sample average will be at least as close to the population average as the tables show, and usually closer{{WC_EXAMPLE}}. This is what makes the recommended sample size a safe choice: it is enough whatever the mix of scores turns out to be in a given month. Appendix 3 shows why this is the largest spread possible, and why more variation needs a bigger sample.
+
+### 3b. Sample size and precision
+
+If 100,000 questions are asked in a month (a population of 100,000 question-answer pairs), the middle column of Table 1 shows how close the sample average will be to the population average, at least 95 times out of 100 (each row is a dark green cell in Table 2, in the Results). Margins are in **points on the 0 to 2 scale, not percentage points**.
+
+**Table 1. The trade-off between effort and precision, in a population of 100,000 question-answer pairs in a month**
+
+| Population of 100,000 question-answer pairs: sample size | 95% of the time, the sample average is within | Interpretation |
+|:-------------------------:|:----------------------------------------:|:------------------------------|
+| {{N20}} pairs reviewed | $\pm$ 0.20 points of the population average | low effort, low precision |
+| {{N10}} pairs reviewed | $\pm$ 0.10 points of the population average | moderate effort, moderate precision |
+| {{N05}} pairs reviewed | $\pm$ 0.05 points of the population average | high effort, high precision |
+
+### 3c. Interpreting the 95% level
+
+Imagine that, in the same month, many different teams each picked their own random sample of {{N10}} question-answer pairs from the **same** population and worked out their sample average. They would not all get the same result: each team's sample average would be slightly different, just because of which question-answer pairs from the population happened to end up in its sample. The important point is that it is possible to work out in advance **how much** these sample averages differ from one another. {{HOW}} This is how it is known that about 95 out of 100 of these teams would get a sample average within $\pm$ 0.10 points of the population average, even though nobody knows what the population average is.
+
+In real life there is only one team, one population and one sample of {{N10}} question-answer pairs each month. So the 95% describes the method (picking a random sample of {{N10}} question-answer pairs from the month's population and using the sample average as the estimate of the population average), not any single month. It is not possible to tell whether a particular month's sample average is one of the 95 or one of the 5. What can be said is that, if the method is used month after month, about 95 out of every 100 monthly sample averages will be within $\pm$ 0.10 points of that month's population average, and the rare exceptions will usually be only slightly further away.
+
+## 4. Results
+
+Table 2, below, is the main result of this work. It answers one question: **if 100,000 questions are asked in a month (a population of 100,000 question-answer pairs), for a given sample size, how often will the sample average land close enough to the population average?** Each row is a sample size (100 to 2,000 question-answer pairs reviewed in a month; {{START_NOTE}}), each column is how close the sample average needs to be to the population average (within $\pm$ 0.05 to $\pm$ 0.25 points on the 0 to 2 rating scale, **not percentage points**), and each cell is how often the sample average would be that close. The aim is at least 95% of the time:
+
+- **Red:** below 95%, not enough.
+- **Light green:** 95% or more.
+- **Dark green:** the smallest sample size in Table 2 that reaches 95%.
+
+### 4a. Interpretation of Table 2
+
+Table 2 uses round sample sizes (such as 100, 250 and 500) rather than exact minimums (such as 383), because round numbers are easier to plan around and remember, and they build in a small safety margin. Each row is a sample size and each column is how close the sample average needs to be to the population average; the cell where they meet shows how often a random sample of that size would land that close. To use it, pick the column for the precision needed and read down to the first green cell: that is the smallest sample that gets there at least 95% of the time.
+
+### 4b. Recommended sample size
+
+A sample of {{N10}} question-answer pairs is a good balance between effort and precision: it is the first sample size to reach 95% for $\pm$ 0.10 points ({{P10}}), which is precise enough to spot a real change of a few tenths of a point from month to month. Getting to $\pm$ 0.05 points would take about four times as many reviews ({{N05}}), while {{N20}} reviews would only give $\pm$ 0.20 points.
+
+{{TABLE_BLOCK}}
+
+## 5. Assumptions
+
+- **A population of 100,000 question-answer pairs a month** (100,000 questions asked). All calculations use this population size.
+- **The sample is picked at random** from the month's whole population (all topics), so every question-answer pair in the population has the same chance of being in the sample.
+- **A standardized rating scale.** A clear, standardized scale needs to be developed, with written guidance on what counts as a 0, 1 or 2, so that evaluators score the question-answer pairs in the sample as consistently as possible.
+- **Scores of 0, 1 or 2.** The numbers are worked out for this scale only.
+- **Evaluator variability stays at similar levels from month to month.** Some variation in scoring is expected and is already allowed for by the method: variation within the same evaluator (for example, rating similar question-answer pairs differently just by chance) and variation between evaluators (for example, one being slightly stricter than another). This random variation simply adds to the spread of the scores, which the calculation already covers. What the method does not cover are systematic changes, such as the whole team becoming stricter or more lenient over time, or a change in who the evaluators are. These shift the sample average itself, so a change from one month to the next could reflect the evaluators rather than the chatbot.
+
+## 6. Limitations
+
+- **One overall population average across all topics.** Reliable averages for individual topics (for example, medications versus symptoms) need a different analysis and larger samples.
+- **The population average only.** Questions such as "what percentage of question-answer pairs in the population are rated poor?" or "do the evaluators agree?" need a different plan.
+- **How evaluators work is not taken into account.** For example, fatigue (scoring differently after many reviews in a row) or gradual changes in how strictly someone scores over time. Spreading the sample across evaluators and across the month, with breaks, helps limit these effects.
+- **A 3-point scale with scores of 0, 1 and 2.** The results apply to this scale only. A different scale (for example, 1 to 5) needs new calculations.
+- **A population of 100,000 question-answer pairs a month.** The numbers barely change for any population above about 10,000 question-answer pairs a month, but they must be recalculated if the monthly population is very different in size.
+
+## 7. Recommendations
+
+1. **Each month, review a random sample of about {{N10}} question-answer pairs** picked from that month's whole population (all of the month's question-answer pairs and topics).
+2. **Use one evaluator per question-answer pair in the sample.** Reviewing a new question-answer pair from the population adds more information than a second review of a question-answer pair already in the sample.
+3. **Report the sample average with its range,** for example "1.40 $\pm$ {{EXAMPLE_MARGIN}} points" (points on the 0 to 2 scale, not percentage points), as the estimate of the population average for that month.{{REC3_NOTE}}
+4. **Keep the evaluation team as similar as possible from month to month.** The same people will not always be available, so aim for evaluators with similar backgrounds (for example, similar clinical knowledge, training and work experience), so that months can be compared fairly.
+
+## 8. Conclusion
+
+The goal of this work was to find how many question-answer pairs need to be reviewed each month to reliably estimate the average reliability of the chatbot's answers, without asking evaluators to do more work than necessary. Because the population (all of the question-answer pairs in a month) is far too large to review in full, a random sample is reviewed instead, and the sample average is used to estimate the population average.
+
+Assuming a population of 100,000 question-answer pairs a month, a random sample of about {{N10}} question-answer pairs, each reviewed by one evaluator, is enough to estimate the population average to within $\pm$ 0.10 points (on the 0 to 2 rating scale, not percentage points) 95 times out of 100. This holds whatever the population average turns out to be, because the calculation is set up for the worst case. Smaller samples save effort but give a less precise estimate (about $\pm$ 0.20 points with {{N20}} reviews), while much larger samples add precision at a steep cost (about $\pm$ 0.05 points needs {{N05}} reviews).
+
+A sample of about {{N10}} question-answer pairs a month therefore offers a practical balance: precise enough to track the chatbot's overall reliability from month to month and to notice real changes, while keeping the evaluators' workload manageable. The result depends on the sample being picked at random from the whole month, a standardized rating scale, and a consistent evaluation team. Estimating reliability for individual topics, or measuring how much evaluators agree, would need further work.
+{{APPENDIX}})---"
+
+appendix_template <- r"---(
+\newpage
+
+## Appendix 1: the formula behind Table 2, and how to use it
+
+Each percentage in Table 2 is worked out with this formula. It gives a **probability**, a number between 0 and 1; **multiply it by 100% to get the percentage** shown in Table 2 (for example, 0.975 $\times$ 100% = 97.5%, not 0.975%).
+
+$$P(n, N, c) \;=\; 2\,\Phi\!\left(\frac{c}{\sigma}\,\sqrt{\frac{n\,(N-1)}{N-n}}\right) - 1$$
+
+To keep it readable, the number inside $\Phi$ is given a short name, $w$ (just a placeholder), so the formula can be written in two parts:
+
+$$w \;=\; \frac{c}{\sigma}\,\sqrt{\frac{n\,(N-1)}{N-n}} \qquad\qquad P(n, N, c) \;=\; 2\,\Phi(w) - 1$$
+
+- $P(n, N, c)$ = the **probability** that the sample average of a random **sample** of $n$ question-answer pairs is within $\pm\,c$ points of the population average of a **population** of $N$ question-answer pairs.
+- $N$ = **population** size: the number of question-answer pairs in the month (100,000).
+- $n$ = **sample** size: the number of question-answer pairs reviewed in the month.
+- $c$ = how close the sample average needs to be to the population average, in **points on the 0 to 2 rating scale, not percentage points** (for example, $c$ = 0.10).
+- $\sigma$ (sigma) = how spread out the scores are in the population. Table 2 uses $\sigma = 1$, the largest spread possible on a 0 to 2 scale, which is the worst case (Appendix 3 shows why, and how $\sigma$ changes the result).
+- $w$ = the number inside $\Phi$, worked out first from $c$, $\sigma$, $n$ and $N$.
+- $\Phi$ = the area under the bell curve from the far left up to the number in brackets (the cumulative area): `NORM.S.DIST(w, TRUE)` in Excel, `pnorm(w)` in R, or a z table.
+
+**What $\Phi$ means.** Figure 1 shows the bell curve (the standard normal distribution). The total area under it is 1, that is 100%. Part of the curve is shaded, from the far left up to $w$ = 0.55. $\Phi$ answers one simple question: **how much of the bell curve is shaded?** Here $\Phi(0.55)$ = {{PHI_A}}, so about {{PHI_A_PCT}} of the bell curve is shaded. In Excel, `=NORM.S.DIST(0.55,TRUE)` gives {{PHI_A}}. (The curve carries on forever in both directions, but almost no area lies beyond $-3.5$ or $+3.5$, so the figures stop there.)
+
+**Figure 1. $\Phi(0.55)$: how much of the bell curve is shaded, from the far left up to 0.55**
+
+![](appendix_figure1.png){width=55%}
+
+Figure 2 shows three more examples. Moving $w$ to the right shades more of the curve, so **a larger $w$ gives a larger $\Phi(w)$**; moving $w$ to the left shades less, so **a smaller $w$ gives a smaller $\Phi(w)$**.
+
+**Figure 2. Three values of $\Phi$: the shaded area under the bell curve from the far left up to $w$**
+
+![](appendix_figure2.png){width=100%}
+
+The same three numbers in Excel:
+
+- `=NORM.S.DIST(-1,TRUE)` gives {{PHI_M1}}: about {{PHI_M1_PCT}} of the bell curve is shaded.
+- `=NORM.S.DIST(0,TRUE)` gives 0.5000: half (50%) of the bell curve is shaded.
+- `=NORM.S.DIST({{A3}},TRUE)` gives {{A4}}: about {{A4_PCT}} of the bell curve is shaded.
+
+The formula is a close approximation for samples of 100 question-answer pairs or more ($n \geq 100$), which is why Table 2 starts at 100. A full step-by-step derivation can be presented later if of interest.
+
+**To try it in Excel,** type these into five cells (Table 3). Cell A4 holds $\sigma$, which is always 1 (the worst case) for Table 2. Cell A5 gives the probability {{A5_DEC}}, which is {{A5}} (multiply by 100%, or format the cell as a percentage); change A1 to A3 to try other combinations.
+
+**Table 3. Calculating $P(n, N, c)$ in Excel**
+
+| Cell | Type this | What it is |
+|:----:|:------------------------------------------------|:----------------------|
+| A1 | `100000` | population size, $N$ |
+| A2 | `{{A_N_PLAIN}}` | sample size, $n$ |
+| A3 | `0.10` | how close, $c$ (in points, not %) |
+| A4 | `1` | spread of the scores, $\sigma$ (always 1, the worst case) |
+| A5 | `=2*NORM.S.DIST(A3/A4*SQRT(A2*(A1-1)/(A1-A2)),TRUE)-1` | the final answer, $P(n, N, c)$, as a probability between 0 and 1 |
+
+**Worked example** (population $N$ = 100,000, sample $n$ = {{A_N}}, $c$ = 0.10 points, $\sigma$ = 1):
+
+**Step 1.** Work out the part inside the square root, first in symbols, then with the numbers:
+
+$$\frac{n\,(N-1)}{N-n} \;=\; \frac{ {{A_N_PLAIN}} \times (100000-1)}{100000-{{A_N_PLAIN}}} \;=\; {{A1}}$$
+
+**Step 2.** Take the square root:
+
+$$\sqrt{\frac{n\,(N-1)}{N-n}} \;=\; \sqrt{ {{A1}} } \;=\; {{A2}}$$
+
+**Step 3.** Multiply by $c / \sigma$ = 0.10 / 1 = 0.10. This gives $w$:
+
+$$\frac{c}{\sigma}\,\sqrt{\frac{n\,(N-1)}{N-n}} \;=\; 0.10 \times {{A2}} \;=\; {{A3}}$$
+
+**Step 4.** Find $\Phi$ of this number, the area under the bell curve from the far left up to {{A3}} (the right-hand example in Figure 2). This comes from Excel, `=NORM.S.DIST({{A3}},TRUE)` (or from a z table):
+
+$$\Phi({{A3}}) \;=\; {{A4}}$$
+
+
+**Step 5.** Multiply by 2:
+
+$$2\,\Phi({{A3}}) \;=\; 2 \times {{A4}} \;=\; {{A4X2}}$$
+
+**Step 6.** Subtract 1:
+
+$$P({{A_N_PLAIN}},\ 100000,\ 0.10) \;=\; 2\,\Phi({{A3}}) - 1 \;=\; {{A4X2}} - 1 \;=\; {{A5_DEC}}$$
+
+**Step 7.** This is a probability. Multiply by 100% to get the percentage:
+
+$${{A5_DEC}} \times 100\% \;=\; {{A5_TEX}}$$
+
+So a random sample of {{A_N}} question-answer pairs from a population of 100,000 lands within $\pm$ 0.10 points of the population average about {{A5}} of the time.
+)---"
+
+appendix_sigma_template <- r"---(
+\newpage
+
+## Appendix 3: the most variation possible (the worst case), and how the formula behaves
+
+This appendix first derives the formulas for the population average $\mu$ and the population spread $\sigma^2$, and explains why $\sigma$ can never be more than 1 on a 0 to 2 scale. It then shows why a larger $\sigma$ gives a smaller probability in Appendix 1.
+
+### Derivations
+
+**Symbols.** The population has $N$ question-answer pairs with scores $y_1, y_2, \ldots, y_N$ (each 0, 1 or 2). Here $k_0$, $k_1$ and $k_2$ are the numbers of question-answer pairs **in the population** that scored 0, 1 and 2, so $N = k_0 + k_1 + k_2$.
+
+**The population average.** Exactly as for the sample average (Appendix 2, Formula 1), but over the whole population:
+
+$$\mu \;=\; \frac{\sum y_i}{N} \;=\; \frac{(0 \times k_0) + (1 \times k_1) + (2 \times k_2)}{N}$$
+
+**The population spread.** The spread is the average squared distance of the scores from $\mu$. Because this is the whole population, nothing is estimated, so the total is divided by $N$ (not $N - 1$):
+
+$$\sigma^2 \;=\; \frac{\sum (y_i - \mu)^2}{N}$$
+
+Expanding each square as in Appendix 2, Formula 2, $\sum (y_i - \mu)^2 = \sum y_i^2 - N\mu^2$. Dividing by $N$ and putting in the counts for $\sum y_i^2$:
+
+$$\sigma^2 \;=\; \frac{\sum y_i^2}{N} \;-\; \mu^2 \;=\; \left\{\frac{\big[(0 \times k_0) + (1 \times k_1) + (4 \times k_2)\big]}{N}\right\} \;-\; (\mu)^2$$
+
+This rearranged form gives exactly the same answer, but is simpler to calculate: it needs only the three counts and $\mu$, instead of the distance of every single score from $\mu$.
+
+**How the mix of scores changes $\mu$ and $\sigma^2$.** The six simple cases below put different mixes into the two formulas above. "Half" means $\tfrac{N}{2}$ question-answer pairs; the $N$s cancel, so the answers are the same for any population size.
+
+**Case 1: all 0s** ($k_0 = N$):
+
+$$\mu = \frac{0 \times N}{N} = 0 \qquad\qquad \sigma^2 = \left\{\frac{0 \times N}{N}\right\} - (0)^2 = 0 - 0 = 0$$
+
+**Case 2: all 1s** ($k_1 = N$):
+
+$$\mu = \frac{1 \times N}{N} = 1 \qquad\qquad \sigma^2 = \left\{\frac{1 \times N}{N}\right\} - (1)^2 = 1 - 1 = 0$$
+
+**Case 3: all 2s** ($k_2 = N$):
+
+$$\mu = \frac{2 \times N}{N} = 2 \qquad\qquad \sigma^2 = \left\{\frac{4 \times N}{N}\right\} - (2)^2 = 4 - 4 = 0$$
+
+**Case 4: half 0s, half 1s** ($k_0 = k_1 = \tfrac{N}{2}$):
+
+$$\mu = \frac{(0 \times \tfrac{N}{2}) + (1 \times \tfrac{N}{2})}{N} = 0.5 \qquad\qquad \sigma^2 = \left\{\frac{(0 \times \tfrac{N}{2}) + (1 \times \tfrac{N}{2})}{N}\right\} - (0.5)^2 = 0.5 - 0.25 = 0.25$$
+
+**Case 5: half 1s, half 2s** ($k_1 = k_2 = \tfrac{N}{2}$):
+
+$$\mu = \frac{(1 \times \tfrac{N}{2}) + (2 \times \tfrac{N}{2})}{N} = 1.5 \qquad\qquad \sigma^2 = \left\{\frac{(1 \times \tfrac{N}{2}) + (4 \times \tfrac{N}{2})}{N}\right\} - (1.5)^2 = 2.5 - 2.25 = 0.25$$
+
+**Case 6: half 0s, half 2s** ($k_0 = k_2 = \tfrac{N}{2}$):
+
+$$\mu = \frac{(0 \times \tfrac{N}{2}) + (2 \times \tfrac{N}{2})}{N} = 1 \qquad\qquad \sigma^2 = \left\{\frac{(0 \times \tfrac{N}{2}) + (4 \times \tfrac{N}{2})}{N}\right\} - (1)^2 = 2 - 1 = 1$$
+
+**What the cases show.**
+
+- **$\mu$ is always between 0 and 2:** 0 when every score is 0 (Case 1), 2 when every score is 2 (Case 3), and in between for any mix.
+- **$\sigma^2$ is 0 when every score is the same** (Cases 1 to 3): every score is 0 points from $\mu$.
+- **$\sigma^2$ is 0.25 when the scores are next to each other on the scale** (Cases 4 and 5): every score is 0.5 points from $\mu$, and $0.5^2 = 0.25$.
+- **$\sigma^2$ is 1 when the scores are at the two ends of the scale, half and half** (Case 6): every score is 1 point from $\mu$, and $1^2 = 1$. This is the largest spread possible: 0 and 2 are as far apart as the scale allows, and any other mix (more of one end than the other, or some 1s) puts scores closer to $\mu$.
+
+So the worst case is $\sigma^2 = 1$, that is $\sigma = 1$, whatever the population size.
+
+### Why a larger spread gives a smaller probability
+
+Appendix 1 (Figure 2) showed that a **larger $w$ shades more of the bell curve**, giving a larger $\Phi(w)$, and a **smaller $w$ shades less**, giving a smaller $\Phi(w)$. Now look at where $\sigma$ appears in the formula:
+
+$$w \;=\; \frac{c}{\sigma}\,\sqrt{\frac{n\,(N-1)}{N-n}} \qquad\qquad P(n, N, c) \;=\; 2\,\Phi(w) - 1$$
+
+$\sigma$ is on the bottom of the fraction, so a **larger $\sigma$ gives a smaller $w$** (doubling $\sigma$ halves $w$). A smaller $w$ shades less of the bell curve, so $\Phi(w)$ is smaller, and so $P = 2\,\Phi(w) - 1$ is smaller. In short:
+
+$$\text{larger } \sigma \;\;\longrightarrow\;\; \text{smaller } w \;\;\longrightarrow\;\; \text{smaller } \Phi(w) \;\;\longrightarrow\;\; \text{smaller probability } P$$
+
+**Following it through with numbers.** Take a sample of $n$ = 100 from a population of $N$ = 100,000, with $c$ = 0.10 points, and compare a moderate spread, $\sigma = 0.5$, with the worst case, $\sigma = 1$.
+
+**Step 1.** The square root does not involve $\sigma$, so it is the same for both:
+
+$$\sqrt{\frac{n\,(N-1)}{N-n}} \;=\; \sqrt{\frac{100 \times (100000 - 1)}{100000 - 100}} \;=\; 10.00$$
+
+**Step 2.** Work out $w$:
+
+$$\sigma = 0.5: \quad w = \frac{0.10}{0.5} \times 10.00 = 2.00 \qquad\qquad \sigma = 1: \quad w = \frac{0.10}{1} \times 10.00 = 1.00$$
+
+**Step 3.** Find $\Phi(w)$, how much of the bell curve is shaded up to $w$:
+
+$$\sigma = 0.5: \quad \Phi(2.00) = {{PHI_2}} \qquad\qquad \sigma = 1: \quad \Phi(1.00) = {{PHI_1}}$$
+
+**Step 4.** Work out the probability:
+
+$$\sigma = 0.5: \quad P = 2 \times {{PHI_2}} - 1 = {{P_2}} \qquad\qquad \sigma = 1: \quad P = 2 \times {{PHI_1}} - 1 = {{P_1}}$$
+
+**In Excel**, with the numbers typed straight into the formula:
+
+- $\sigma = 0.5$: `=2*NORM.S.DIST(0.10/0.5*SQRT(100*(100000-1)/(100000-100)),TRUE)-1` gives {{P_2}}.
+- $\sigma = 1$: `=2*NORM.S.DIST(0.10/1*SQRT(100*(100000-1)/(100000-100)),TRUE)-1` gives {{P_1}}.
+
+(With Table 3 from Appendix 1, the same is done by typing 100 in A2 and 0.5 or 1 in A4. For Table 2, A4 is always set back to 1.)
+
+So doubling the spread, from $\sigma = 0.5$ to $\sigma = 1$, lowers the probability from {{P_2_PCT}} to {{P_1_PCT}}. The worst case, $\sigma = 1$, always gives the lowest probability, so a sample size that reaches 95% with $\sigma = 1$ reaches at least 95% for every possible population. This is why Table 2 uses $\sigma = 1$.
+)---"
+
+appendix2_template <- r"---(
+\newpage
+
+## Appendix 2: calculating the sample average and its uncertainty each month
+
+Each month, once the evaluators have scored the question-answer pairs in the sample, three formulas give the result to report: the **sample average** (the estimate of the population average), the **spread of the scores** in the sample, and the **uncertainty** (the "plus or minus", in points on the 0 to 2 scale, not percentage points). This appendix first derives the three formulas, then works through an example, by hand and in Excel.
+
+### Symbols
+
+- $N$ is the population size: the number of question-answer pairs in the month (100,000).
+- $n$ is the sample size: the number of question-answer pairs in the sample.
+- $x_1, x_2, \ldots, x_n$ are the scores (0, 1 or 2) of the question-answer pairs in the sample.
+- $k_0$, $k_1$ and $k_2$ are the numbers of question-answer pairs in the sample that scored 0, 1 and 2, so $n = k_0 + k_1 + k_2$.
+- $\sum$ means "add them all up". For example, for a sample of 3: $\sum x_i = x_1 + x_2 + x_3$.
+
+### Derivations
+
+**Adding up the scores using the counts.** Each question-answer pair that scored 0 adds 0, each that scored 1 adds 1, and each that scored 2 adds 2. So adding up all the scores is the same as adding up each score times how many times it appears. In the same way, the **squared** scores are $0^2 = 0$, $1^2 = 1$ and $2^2 = 4$:
+
+$$\sum x_i \;=\; (0 \times k_0) + (1 \times k_1) + (2 \times k_2) \qquad\qquad \sum x_i^2 \;=\; (0 \times k_0) + (1 \times k_1) + (4 \times k_2)$$
+
+**Formula 1: the sample average.** The average is the total divided by how many there are:
+
+$$\bar{x} \;=\; \frac{\sum x_i}{n} \;=\; \frac{(0 \times k_0) + (1 \times k_1) + (2 \times k_2)}{n}$$
+
+**Formula 2: the spread of the scores.** The spread measures how far the scores are from the sample average: square each distance, add them up, and divide by $n - 1$ (dividing by $n - 1$ rather than $n$ is the standard correction for measuring the distances from the sample average rather than the unknown population average):
+
+$$s^2 \;=\; \frac{\sum (x_i - \bar{x})^2}{n - 1}$$
+
+To use the counts, expand each square, $(x_i - \bar{x})^2 = x_i^2 - 2\,\bar{x}\,x_i + \bar{x}^2$, and add up over all $n$ question-answer pairs. Since $\sum x_i = n\,\bar{x}$ (Formula 1):
+
+$$\sum (x_i - \bar{x})^2 \;=\; \sum x_i^2 \;-\; 2\,\bar{x} \times n\,\bar{x} \;+\; n\,\bar{x}^2 \;=\; \sum x_i^2 \;-\; n\,\bar{x}^2$$
+
+Putting in the counts for $\sum x_i^2$:
+
+$$s^2 \;=\; \frac{\big[(0 \times k_0) + (1 \times k_1) + (4 \times k_2)\big] \;-\; \big[n \times \bar{x}^2\big]}{n - 1}$$
+
+**Formula 3: the uncertainty.** This comes from the formula in Appendix 1. A probability of 95% means $2\,\Phi(w) - 1 = 0.95$, so $\Phi(w) = 0.975$ and $w = 1.96$ (in Excel, `=NORM.S.INV(0.975)` gives 1.96). Writing out $w$ from Appendix 1 and solving for $c$:
+
+$$1.96 \;=\; \frac{c}{\sigma}\sqrt{\frac{n(N-1)}{N-n}} \quad\Longrightarrow\quad c \;=\; 1.96 \times \sigma\sqrt{\frac{N-n}{n(N-1)}} \;=\; 1.96 \times \sqrt{\frac{\sigma^2}{n} \times \frac{N-n}{N-1}}$$
+
+So the range $\pm\, c$ that contains the population average 95 times out of 100 is the uncertainty. Each month the population spread $\sigma^2$ is not known, so the sample spread $s^2$ (Formula 2) is used in its place:
+
+$$\text{Uncertainty} \;=\; 1.96 \times \sqrt{\frac{s^2}{n} \times \frac{N-n}{N-1}}$$
+
+The result to report is $\bar{x} \pm \text{Uncertainty}$ points.
+
+### Example
+
+In this month, the chatbot was asked $N$ = 100,000 questions, so the population is 100,000 question-answer pairs. A random sample of $n$ = {{E_N}} question-answer pairs was chosen and scored by the evaluators: $k_0$ = {{E_K0}} scored 0, $k_1$ = {{E_K1}} scored 1 and $k_2$ = {{E_K2}} scored 2.
+
+**Step 1. The sample average** (Formula 1):
+
+$$\bar{x} \;=\; \frac{(0 \times {{E_K0}}) + (1 \times {{E_K1}}) + (2 \times {{E_K2}}) }{ {{E_N}} } \;=\; \frac{ {{E_SUM}} }{ {{E_N}} } \;=\; {{E_MEAN}}$$
+
+**Step 2. The spread of the scores** (Formula 2):
+
+$$s^2 \;=\; \frac{\big[(0 \times {{E_K0}}) + (1 \times {{E_K1}}) + (4 \times {{E_K2}})\big] \;-\; \big[{{E_N}} \times {{E_MEAN2}}^2\big] }{ {{E_N}} - 1 } \;=\; \frac{ {{E_SQ}} - {{E_NX2}} }{ {{E_NM1}} } \;=\; \frac{ {{E_SS}} }{ {{E_NM1}} } \;=\; {{E_VAR}}$$
+
+**Step 3. The uncertainty** (Formula 3):
+
+$$\text{Uncertainty} \;=\; 1.96 \times \sqrt{\frac{ {{E_VAR}} }{ {{E_N}} } \times \frac{100000 - {{E_N}}}{100000 - 1}} \;=\; 1.96 \times {{E_SE}} \;=\; {{E_UNC}}$$
+
+**The same in Excel.** Put the sample's {{E_N}} scores (0, 1 or 2) in cells A1 to A{{E_N}}, then type the formulas in Table 4 into cells D1 to D5. D1 holds $N$ and D2 works out $n$, and the other formulas refer to them.
+
+**Table 4. Calculating the sample average and its uncertainty in Excel**
+
+| Cell | Type this | What it is | Result in this example |
+|:----:|:----------------------------------------|:------------------------|:-----:|
+| D1 | `100000` | population size, $N$ | 100,000 |
+| D2 | `=COUNT(A1:A{{E_N}})` | sample size, $n$ | {{E_N}} |
+| D3 | `=AVERAGE(A1:A{{E_N}})` | sample average, $\bar{x}$ (Formula 1) | {{E_MEAN}} |
+| D4 | `=VAR.S(A1:A{{E_N}})` | spread of the scores, $s^2$ (Formula 2) | {{E_VAR}} |
+| D5 | `=1.96*SQRT(D4/D2*(D1-D2)/(D1-1))` | uncertainty (Formula 3) | {{E_UNC}} |
+
+**Conclusion.** In this month, the chatbot's average rating is estimated at **{{E_MEAN2}} $\pm$ {{E_UNC2}} points** on the 0 to 2 scale (not percentage points), so the population average for the month is likely between {{E_LO}} and {{E_HI}} points.
+)---"
+
+# replaces each {{NAME}} mark with its value, exactly as written (backslashes in the
+# maths are kept as they are)
+fill_in <- function(text, values, check = TRUE) {
+  for (k in names(values)) {
+    key <- paste0("{{", k, "}}"); value <- as.character(values[[k]])
+    repeat {
+      pos <- regexpr(key, text, fixed = TRUE)
+      if (pos < 0) break
+      text <- paste0(substr(text, 1, pos - 1), value, substr(text, pos + nchar(key), nchar(text)))
+    }
+  }
+  if (check && grepl("{{", text, fixed = TRUE)) stop("A {{...}} mark was not filled in.")
+  text
+}
+n_text <- function(n) if (is.na(n)) "more than 2,000" else format(n, big.mark = ",", trim = TRUE)
+
+# Word: a style file with lines between all table rows and columns, and plain black headings.
+# It starts from pandoc's own default style file and changes only those styles.
+make_word_style <- function(out = file.path(tempdir(), "table_style.docx")) {
+  rmarkdown::find_pandoc()
+  pandoc <- tryCatch(rmarkdown::pandoc_exec(), error = function(e) Sys.which("pandoc"))
+  tmp <- tempfile("ref"); dir.create(tmp)
+  ref <- file.path(tmp, "ref.docx")
+  system2(pandoc, c("-o", shQuote(ref), "--print-default-data-file", "reference.docx"))
+  unzip(ref, exdir = file.path(tmp, "x"))
+  f  <- file.path(tmp, "x", "word", "styles.xml")
+  st <- rawToChar(readBin(f, "raw", file.size(f)))
+  line <- function(side) sprintf('<w:%s w:val="single" w:sz="6" w:space="0" w:color="808080"/>', side)
+  borders <- paste0("<w:tblBorders>", paste(sapply(c("top", "left", "bottom", "right", "insideH", "insideV"), line),
+                                            collapse = ""), "</w:tblBorders>")
+  margins_xml <- paste0('<w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="60" w:type="dxa"/>',
+                        '<w:bottom w:w="40" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>')
+  st2 <- sub('(?s)(w:styleId="Table">.*?)<w:tblCellMar>.*?</w:tblCellMar>',
+             paste0("\\1", borders, margins_xml), st, perl = TRUE)
+  if (identical(st2, st)) stop("table style not found")
+  m <- gregexpr('(?s)<w:style [^>]*w:styleId="(Heading[0-9]|Title|Subtitle)">.*?</w:style>', st2, perl = TRUE)
+  regmatches(st2, m) <- list(gsub(' w:theme(Color|Shade|Tint)="[^"]*"', "",
+                                  gsub('w:color w:val="[0-9A-Fa-f]{6}"', 'w:color w:val="000000"', regmatches(st2, m)[[1]])))
+  writeBin(charToRaw(st2), f)
+  zip::zip(normalizePath(out, mustWork = FALSE),
+           files = list.files(file.path(tmp, "x"), recursive = TRUE, all.files = TRUE), root = file.path(tmp, "x"))
+  out
+}
+word_style <- tryCatch(make_word_style(), error = function(e) {
+  message("Could not make the Word style (", conditionMessage(e), "); tables will use Word's plain style.")
+  NULL
+})
+
+
+# #############################################################
+# 4. WRITE AND RENDER
+# #############################################################
+ok <- first_ok_of(tab)
+n_at <- function(c) ok[match(round(c, 2), round(margins, 2))]
+n10  <- n_at(0.10)
+p10  <- if (is.na(n10)) "" else sprintf("%.1f%%", 100 * tab[match(n10, n_rows), match(0.10, margins)])
+# the "plus or minus" to report with n10 question-answer pairs (hardest case, 95%)
+ex_margin <- if (is.na(n10)) "0.10" else
+  sprintf("%.2f", qnorm(0.975) / sqrt(n10) * sqrt((N - n10) / (N - 1)))
+
+# the worked example of Formulas 1 to 3 (Appendix 2), from example_counts
+k  <- example_counts; en <- sum(k)
+xb <- sum(k * 0:2) / en                              # sample average
+g  <- (0:2 - xb)^2                                   # squared gap for a score of 0, 1 and 2
+ss <- sum(k * g); v <- ss / (en - 1)                 # spread of the scores
+se <- sqrt(v / en * (N - en) / (N - 1)); unc <- 1.96 * se
+
+# the appendix: the formula, with a worked example for the recommended sample size
+appendix <- ""
+if (include_appendix) {
+  an <- if (is.na(n10)) 500 else n10
+  s1 <- an * (N - 1) / (N - an); s2 <- sqrt(s1); s3 <- 0.10 * s2; s4 <- pnorm(s3)
+  # Appendix 3: every possible mix of scores in small populations, worked out by hand
+  num <- function(x) sub("\\.?0+$", "", sprintf("%.3f", x))         # 1.000 -> 1, 0.500 -> 0.5
+  mixes_of <- function(m) {
+    g <- expand.grid(k0 = 0:m, k1 = 0:m); g <- g[g$k0 + g$k1 <= m, ]; g$k2 <- m - g$k0 - g$k1
+    g$mu  <- (g$k1 + 2 * g$k2) / m
+    g$var <- (g$k0 * (0 - g$mu)^2 + g$k1 * (1 - g$mu)^2 + g$k2 * (2 - g$mu)^2) / m
+    g[order(g$var, g$mu), ]
+  }
+  # one row per mix: mu and sigma^2 worked out with the count formulas, biggest spread in bold
+  mix_table <- function(g, m, first_col, label) {
+    top <- abs(g$var - max(g$var)) < 1e-9
+    rows <- sapply(seq_len(nrow(g)), function(r) {
+      k <- c(g$k0[r], g$k1[r], g$k2[r]); mu <- g$mu[r]
+      mu_txt  <- sprintf("[(0\u00d7%d) + (1\u00d7%d) + (2\u00d7%d)] \u00f7 %d = %.2f", k[1], k[2], k[3], m, mu)
+      sq <- (k[2] + 4 * k[3]) / m                                     # the {...} part
+      var_txt <- sprintf("{[(0\u00d7%d) + (1\u00d7%d) + (4\u00d7%d)] \u00f7 %d} \u2212 (%.2f)\u00b2 = %.2f \u2212 %.2f = %.2f",
+                         k[1], k[2], k[3], m, mu, sq, mu^2, g$var[r])
+      b <- if (top[r]) "**" else ""
+      sprintf("| %s%s%s | %d, %d, %d | %s | %s | %s%.2f%s |", b, first_col[r], b, k[1], k[2], k[3], mu_txt, var_txt, b, sqrt(g$var[r]), b)
+    })
+    paste0("| ", label, " | $k_0$, $k_1$, $k_2$ | $\\mu = [(0 \\times k_0) + (1 \\times k_1) + (2 \\times k_2)] \\div N$ | $\\sigma^2 = \\{[(0 \\times k_0) + (1 \\times k_1) + (4 \\times k_2)] \\div N\\} - (\\mu)^2$ | $\\sigma$ |\n",
+           "|:-----------|:------:|:--------------------|:--------------------------|:-----:|\n",
+           paste(rows, collapse = "\n"))
+  }
+  enum_table <- function(m) {
+    g <- mixes_of(m)
+    mix_table(g, m, sapply(seq_len(nrow(g)), function(r) paste(rep(0:2, c(g$k0[r], g$k1[r], g$k2[r])), collapse = ", ")), "Scores")
+  }
+
+  # Appendix 3: how sigma changes P(n, N, c), for N = 100,000 and c = 0.10
+  # ---- Figures 1 and 2 (Appendix 1): the shaded area from the far left up to w, which is Phi(w) ----
+  phi_figure <- function(ws, file, width) {
+    lab_w <- function(v) sub("^-", "\u2212", sprintf("%.2f", v))
+    labs <- sprintf("\u03a6(%s) = %.4f:  %.1f%% shaded", lab_w(ws), pnorm(ws), 100 * pnorm(ws))
+    labs <- factor(labs, levels = labs)
+    x <- seq(-3.5, 3.5, length.out = 701)
+    curve  <- do.call(rbind, lapply(seq_along(ws), function(i) data.frame(panel = labs[i], x = x, y = dnorm(x))))
+    shaded <- curve[curve$x <= rep(ws, each = length(x)), ]
+    marks  <- data.frame(panel = labs, w = ws)
+    p <- ggplot(curve, aes(x, y)) +
+      geom_area(data = shaded, fill = "#D6E6F5") +
+      geom_line(linewidth = 0.6) +
+      geom_segment(data = marks, aes(x = w, xend = w, y = 0, yend = 0.44), linetype = "dashed", linewidth = 0.4,
+                   inherit.aes = FALSE) +
+      geom_text(data = marks, aes(x = w, y = 0.475, label = paste("w =", lab_w(w))), size = 3.4, inherit.aes = FALSE) +
+      facet_wrap(~ panel, nrow = 1) +
+      scale_x_continuous(breaks = -3:3) + scale_y_continuous(limits = c(0, 0.5), expand = c(0, 0)) +
+      labs(x = NULL, y = NULL) +
+      theme_minimal(base_size = 10) +
+      theme(panel.grid = element_blank(), axis.text.y = element_blank(), axis.line.x = element_line(linewidth = 0.4),
+            strip.text = element_text(face = "bold", size = 9.5), panel.spacing = unit(1.2, "lines"))
+    ggsave(file, p, width = width, height = 3, dpi = 200, bg = "white")
+  }
+  phi_figure(0.55, "appendix_figure1.png", 4.2)                        # one curve, about 71% shaded
+  phi_figure(c(-1, 0, round(s3, 2)), "appendix_figure2.png", 10)      # three curves
+
+  appendix <- fill_in(appendix_template, list(
+    A_N = n_text(an), A_N_PLAIN = an, A_NN = format(N - an, big.mark = ","),
+    A5_DEC = sprintf("%.3f", 2 * s4 - 1), A4X2 = sprintf("%.4f", 2 * s4), A5_TEX = sprintf("%.1f\\%%", 100 * (2 * s4 - 1)),
+    A1 = sprintf("%.2f", s1), A2 = sprintf("%.2f", s2), A3 = sprintf("%.2f", s3),
+    A4 = sprintf("%.4f", s4), A4_PCT = sprintf("%.2f\\%%", 100 * s4),
+    PHI_A = sprintf("%.4f", pnorm(0.55)), PHI_A_PCT = sprintf("%.0f\\%%", 100 * pnorm(0.55)),
+    PHI_M1 = sprintf("%.4f", pnorm(-1)), PHI_M1_PCT = sprintf("%.2f\\%%", 100 * pnorm(-1)), A5 = sprintf("%.1f%%", 100 * (2 * s4 - 1))))
+  appendix_a3 <- fill_in(appendix_sigma_template, list(
+    PHI_2 = sprintf("%.4f", pnorm(2)), P_2 = sprintf("%.3f", 2 * round(pnorm(2), 4) - 1),
+    PHI_1 = sprintf("%.4f", pnorm(1)), P_1 = sprintf("%.3f", 2 * round(pnorm(1), 4) - 1),
+    P_2_PCT = sprintf("%.1f\\%%", 100 * (2 * round(pnorm(2), 4) - 1)), P_1_PCT = sprintf("%.1f\\%%", 100 * (2 * round(pnorm(1), 4) - 1))))
+
+  # Appendix 2: the worked example of Formulas 1 to 3 (worked out above)
+  appendix <- paste0(appendix, fill_in(appendix2_template, list(
+    E_N = en, E_NM1 = en - 1, E_K0 = k[1], E_K1 = k[2], E_K2 = k[3], E_SUM = sum(k * 0:2),
+    E_MEAN = sprintf("%.3f", xb), E_MEAN2 = sprintf("%.2f", xb),
+    E_G0 = sprintf("%.4f", g[1]), E_G1 = sprintf("%.4f", g[2]), E_G2 = sprintf("%.4f", g[3]),
+    E_SQ = k[2] + 4 * k[3], E_NX2 = sprintf("%.2f", en * xb^2),
+    E_SS = sprintf("%.2f", ss), E_VAR = sprintf("%.4f", v), E_S = sprintf("%.2f", sqrt(v)), E_SE = sprintf("%.4f", se),
+    E_UNC = sprintf("%.4f", unc), E_UNC2 = sprintf("%.2f", unc),
+    E_LO = sprintf("%.2f", xb - unc), E_HI = sprintf("%.2f", xb + unc))))
+  appendix <- paste0(appendix, appendix_a3)   # Appendix 3 comes after Appendix 2
+}
+
+word_block <- paste0(word_table_title, "\n\n```{=openxml}\n", word_table_xml(tab), "\n```")   # Table 2, as a real Word table
+
+rmd <- fill_in(template, list(
+  APPENDIX = appendix, DATE = format(Sys.Date(), "%B %Y"),
+  CONTENTS = {
+    # one line per section: name, a row of dots, and the page number at the right margin
+    keep <- if (include_appendix) names(contents_pages) else grep("^Appendix", names(contents_pages), invert = TRUE, value = TRUE)
+    indent <- ifelse(grepl("^[0-9]+[a-z]\\.", keep), 400, 0)   # 3a, 3b, ... are indented under their section
+    lines <- sprintf(paste0('<w:p><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9350"/></w:tabs>',
+                            '<w:spacing w:before="0" w:after="80"/><w:ind w:left="%d"/></w:pPr>',
+                            '<w:r><w:t xml:space="preserve">%s</w:t></w:r>',
+                            '<w:r><w:tab/><w:t>%d</w:t></w:r></w:p>'), indent, keep, contents_pages[keep])
+    paste0("```{=openxml}\n", paste(lines, collapse = ""), "\n```")
+  },
+  WC_EXAMPLE = if (include_appendix) sprintf(paste0(" (for example, in the worked example in Appendix 2, a sample of %d ",
+                 "question-answer pairs gives a range of \u00b1 %.2f points rather than \u00b1 0.10)"), en, unc) else "",
+  REC3_NOTE = if (include_appendix) paste(" Appendix 2 shows the formulas for calculating the sample average and",
+                                          "its uncertainty, with a worked example and how to do it in Excel.") else "",
+  METHOD = paste("A standard statistical formula for random samples from a population of fixed size was used.",
+                 "It gives how close the sample average of a random sample is likely to be to the population",
+                 "average, for any sample size."),
+  EXTRA  = paste("The formula works well for samples of 100 question-answer pairs or more, which is why",
+                 "Table 2 starts at 100.",
+                 if (include_appendix) "The formula is shown in Appendix 1; a full derivation can be presented later if of interest."
+                 else "The formula, and a full derivation of it, can be presented later if of interest."),
+  HOW    = paste("That depends on the sample size and on how spread out the scores are, not on the population",
+                 "average itself, and the formula works it out directly."),
+  START_NOTE = "Table 2 starts at 100 because the formula works well for samples of 100 or more",
+  N20 = n_text(n_at(0.20)), N10 = n_text(n10), N05 = n_text(n_at(0.05)),
+  P10 = p10, EXAMPLE_MARGIN = ex_margin), check = FALSE)   # {{TABLE_BLOCK}} is filled in below
+
+# write the file as UTF-8 so that symbols such as \u00b1 come out right on every computer
+write_utf8 <- function(text, file) writeLines(enc2utf8(text), file, useBytes = TRUE)
+
+# Word: Table 2 goes in as a real, shaded Word table
+write_utf8(fill_in(rmd, list(TABLE_BLOCK = word_block)), "executive_summary.Rmd")
+word_opts <- if (is.null(word_style)) list() else list(reference_docx = word_style)
+rmarkdown::render("executive_summary.Rmd", output_format = "word_document", output_options = word_opts, envir = new.env())
+
+
+message("Done. Files are in: ", getwd())
