@@ -1,0 +1,110 @@
+# FIGURE 3 (see-through version): sigma^2 over every possible mix of scores
+# Saves appendix_figure3.png in the working directory. Base R only.
+
+# ---- settings you can change ----
+see_through <- 0.55   # surface opacity: 1 = solid, 0.55 = see-through, 0.3 = very faint
+brighten    <- 0.2    # 0 = plain viridis; 0.2-0.3 = brighter
+
+# ---- the surface: sigma^2 = (p1 + 4 p2) - (p1 + 2 p2)^2, only where p1 + p2 <= 1 ----
+g  <- seq(0, 1, length.out = 201)
+s2 <- outer(g, g, function(p1, p2) {
+  v <- (p1 + 4 * p2) - (p1 + 2 * p2)^2
+  v[p1 + p2 > 1 + 1e-9] <- NA
+  v
+})
+
+# ---- colours: viridis, brightened; the surface gets transparency, the colour bar does not ----
+pal  <- hcl.colors(100, "viridis")
+rgbm <- col2rgb(pal) / 255
+rgbm <- rgbm + brighten * (1 - rgbm)
+pal  <- rgb(rgbm[1, ], rgbm[2, ], rgbm[3, ])
+nr <- nrow(s2); nc <- ncol(s2)
+facet <- (s2[-1, -1] + s2[-1, -nc] + s2[-nr, -1] + s2[-nr, -nc]) / 4
+fcol  <- adjustcolor(pal[pmax(1, ceiling(100 * facet))], alpha.f = see_through)
+
+# ---- the marked points ----
+key <- data.frame(p1 = c(0, 0, 1, 0), p2 = c(0.5, 0, 0, 1), v = c(1, 0, 0, 0),
+                  col = c("red", "black", "black", "black"))
+labs <- c("A (0, 0.5, 1)", "B (0, 0, 0)", "C (1, 0, 0)", "D (0, 1, 0)")
+
+png("appendix_figure3.png", width = 1900, height = 1400, res = 220)
+layout(matrix(1:2, nrow = 1), widths = c(1.75, 0.22))
+par(mar = c(1.8, 1.2, 2.5, 0.5))
+
+view <- function(colours) {
+  persp(g, g, s2, theta = 35, phi = 22, d = 50, expand = 0.85, zlim = c(0, 1.1),
+        col = colours, border = NA, box = FALSE, scale = TRUE, shade = NA)
+}
+pm <- view(NA)
+P3 <- function(x, y, z) trans3d(x, y, z, pm)
+
+# grey walls and floor with grid lines (drawn first, so they show through the surface)
+wall <- function(x, y, z) polygon(P3(x, y, z), col = "grey93", border = "grey60")
+wall(c(0, 1, 1, 0), c(0, 0, 1, 1), c(0, 0, 0, 0))
+wall(c(0, 0, 0, 0), c(0, 1, 1, 0), c(0, 0, 1.1, 1.1))
+wall(c(0, 1, 1, 0), c(1, 1, 1, 1), c(0, 0, 1.1, 1.1))
+tk <- seq(0, 1, by = 0.2)
+for (t in tk) {
+  lines(P3(c(t, t), c(0, 1), c(0, 0)), col = "grey72", lwd = 1.1)
+  lines(P3(c(0, 1), c(t, t), c(0, 0)), col = "grey72", lwd = 1.1)
+  lines(P3(c(0, 0), c(t, t), c(0, 1.1)), col = "grey72", lwd = 1.1)
+  lines(P3(c(0, 0), c(0, 1), c(t, t)), col = "grey72", lwd = 1.1)
+  lines(P3(c(t, t), c(1, 1), c(0, 1.1)), col = "grey72", lwd = 1.1)
+  lines(P3(c(0, 1), c(1, 1), c(t, t)), col = "grey72", lwd = 1.1)
+}
+
+# the triangle of possible mixes on the floor (seen through the surface)
+polygon(P3(c(0, 1, 0), c(0, 0, 1), c(0, 0, 0)), border = "grey35", lty = 2, lwd = 1.2)
+# a dashed line from A straight down to the floor, so its position is easy to read
+lines(P3(c(0, 0), c(0.5, 0.5), c(0, 1)), lty = 2, col = "red3", lwd = 1.2)
+
+par(new = TRUE); view(fcol)                      # the see-through surface
+
+# a few outline curves on the surface, so its shape still reads clearly
+for (a in seq(0.2, 0.8, by = 0.2)) {             # slices with a fixed share of 1s (p1 = a)
+  p2 <- seq(0, 1 - a, length.out = 100)
+  lines(P3(a, p2, (a + 4 * p2) - (a + 2 * p2)^2), col = adjustcolor("grey20", 0.5), lwd = 0.8)
+}
+for (b in seq(0.2, 0.8, by = 0.2)) {             # slices with a fixed share of 2s (p2 = b)
+  p1 <- seq(0, 1 - b, length.out = 100)
+  lines(P3(p1, b, (p1 + 4 * b) - (p1 + 2 * b)^2), col = adjustcolor("grey20", 0.5), lwd = 0.8)
+}
+p2 <- seq(0, 1, length.out = 200)                # the three edges of the surface
+lines(P3(0, p2, 4 * p2 - 4 * p2^2), col = "grey20", lwd = 1.3)          # p1 = 0: from B over A to D
+lines(P3(1 - p2, p2, (1 - p2 + 4 * p2) - (1 - p2 + 2 * p2)^2), col = "grey20", lwd = 1.3)  # p1 + p2 = 1
+lines(P3(p2, 0, p2 - p2^2), col = "grey20", lwd = 1.3)                  # p2 = 0: from B to C
+
+# axis tick marks, numbers and titles
+ang <- function(p, q) { a <- P3(p[1], p[2], p[3]); b <- P3(q[1], q[2], q[3])
+                        atan2(b$y - a$y, b$x - a$x) * 180 / pi }
+lab <- sprintf("%.1f", tk)
+for (t in tk) {
+  lines(P3(c(t, t), c(0, -0.04), c(0, 0)), col = "grey30")
+  lines(P3(c(1, 1.04), c(t, t), c(0, 0)), col = "grey30")
+  lines(P3(c(1, 1.04), c(1, 1), c(t, t)), col = "grey30")
+}
+text(P3(tk, -0.11, 0), lab, cex = 0.75, col = "grey20")
+text(P3(1.11, tk[-1], 0), lab[-1], cex = 0.75, col = "grey20")
+text(P3(1.05, 1, tk[-1]), lab[-1], pos = 4, offset = 0.3, cex = 0.75, col = "grey20")
+text(P3(0.5, -0.24, 0), "p1 (share of 1s)", cex = 0.85, srt = ang(c(0, 0, 0), c(1, 0, 0)))
+text(P3(1.26, 0.5, 0), "p2 (share of 2s)", cex = 0.85, srt = ang(c(1, 0, 0), c(1, 1, 0)))
+zt <- P3(1, 1, 0.55); text(zt$x + 0.17, zt$y, expression(sigma^2 ~ "(variance)"), cex = 0.85, srt = 90)
+title(main = "Variance of the scores for every possible mix", cex.main = 1)
+
+# points and labels
+xy <- P3(key$p1, key$p2, key$v)
+points(xy, pch = 19, col = key$col, cex = 1.5)
+text(xy, labels = labs, pos = c(3, 2, 4, 4), offset = 0.6, cex = 0.95, font = 2,
+     col = c("red3", "black", "black", "black"), xpd = TRUE)
+mtext(expression(sigma^2 == (p[1] + 4 * p[2]) - (p[1] + 2 * p[2])^2), side = 3, line = -0.6, adj = 0.05, cex = 0.8)
+mtext(expression(paste("with  ", p[1] >= 0, ",  ", p[2] >= 0, ",  ", p[1] + p[2] <= 1)), side = 3, line = -1.8, adj = 0.05, cex = 0.75)
+mtext("Labels: letter (p1, p2, variance)", side = 1, line = 0.6, adj = 0.05, cex = 0.65, font = 3)
+
+# colour bar (solid colours)
+par(mar = c(8, 0.5, 8, 3))
+image(x = 1, y = seq(0.005, 0.995, by = 0.01), z = matrix(seq(0.005, 0.995, by = 0.01), nrow = 1),
+      col = pal, axes = FALSE, xlab = "", ylab = "")
+axis(4, at = seq(0, 1, by = 0.25), labels = c("0", "0.25", "0.5", "0.75", "1"), las = 1, cex.axis = 0.75)
+box()
+mtext(expression(sigma^2), side = 3, line = 0.6, cex = 0.8, font = 2)
+dev.off()
