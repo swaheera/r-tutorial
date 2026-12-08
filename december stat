@@ -1,0 +1,122 @@
+# =============================================================
+# SECTION 3d (SUMMARY OF THE METHODOLOGY) AND APPENDIX 4 (THE FORMULAS IN ORDER)
+#
+# A small stand-alone script: it makes only these two pieces, so they can be
+# checked on their own and then copied into the executive summary.
+#
+# Copy, paste and run. It saves two files in your working directory (getwd()):
+#   section_3d_appendix4.Rmd
+#   section_3d_appendix4.docx
+# Packages: rmarkdown (installed if missing)
+# =============================================================
+
+if (!requireNamespace("rmarkdown", quietly = TRUE)) install.packages("rmarkdown")
+
+# ---- inputs: the month's example ----
+month <- "this month"      # for example "March 2027"
+N     <- 100000            # population: question-answer pairs in the month
+n     <- 500               # sample size
+k0    <- 75                # number in the sample that scored 0
+k1    <- 150               # number in the sample that scored 1
+k2    <- 275               # number in the sample that scored 2
+
+# ---- the calculations (the same formulas as in the text) ----
+stopifnot(k0 + k1 + k2 == n)
+xbar  <- ((0 * k0) + (1 * k1) + (2 * k2)) / n
+s2    <- (((0 * k0) + (1 * k1) + (4 * k2)) - n * xbar^2) / (n - 1)
+unc   <- 1.96 * sqrt(s2 / n * (N - n) / (N - 1))
+P     <- 2 * pnorm(0.10 * sqrt(n * (N - 1) / (N - n))) - 1      # sigma = 1, c = 0.10
+lo    <- xbar - unc
+hi    <- xbar + unc
+
+big <- function(x) format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
+f2  <- function(x) sprintf("%.2f", x)
+
+# ---- the text ----
+template <- r"---(---
+title: "Section 3d and Appendix 4"
+output: word_document
+---
+
+### 3d. Summary of the methodology
+
+The methodology has four steps.
+
+**Step 1. Choose the sample size.** Select a sample size $n$ that fits the resources available for reviewing, then check whether it gives the precision required, that is, whether the sample average would be within $\pm\, c$ points of the population average at least 95% of the time. Table 2 shows this for a range of sample sizes (the formula behind it is in Appendix 1). If the sample size reaches 95%, it is suitable; if not, increase $n$ (or accept a wider $c$) and check again. For example, Table 2 shows that a sample of {{N_BIG}} question-answer pairs is within $\pm$ 0.10 points of the population average {{P_PCT}} of the time, so it supports a precision of $\pm$ 0.10 points.
+
+**Step 2. Take a random sample and score it.** Each month, $n$ question-answer pairs are picked at random from the month's population of $N$ question-answer pairs, and the evaluators score the answer in each one 0, 1 or 2. The counts $k_0$, $k_1$ and $k_2$ are the numbers that scored 0, 1 and 2.
+
+**Step 3. Calculate the results.** The sample average, the spread of the scores and the uncertainty are worked out from the counts:
+
+$$\bar{x} \;=\; \frac{(0 \times k_0) + (1 \times k_1) + (2 \times k_2)}{n}$$
+
+$$s^2 \;=\; \frac{\big[(0 \times k_0) + (1 \times k_1) + (4 \times k_2)\big] \;-\; \big[n \times \bar{x}^2\big]}{n - 1}$$
+
+$$\text{Uncertainty} \;=\; 1.96 \times \sqrt{\frac{s^2}{n} \times \frac{N-n}{N-1}}$$
+
+**Step 4. Report the result.** The result is reported in two sentences, one for the result and one for the sample it is based on. For example:
+
+> In {{MONTH}}, the average rating of the chatbot's answers is estimated at **{{XBAR}} $\pm$ {{UNC}} points** on the 0 to 2 scale (not percentage points), so the population average is likely between {{LO}} and {{HI}} points.
+>
+> This estimate is based on a random sample of {{N_BIG}} of the {{POP_BIG}} question-answer pairs in the month, each scored by the evaluators; a sample of this size is large enough for the estimate to be within $\pm$ 0.10 points of the population average at least 95% of the time, whatever the spread of the scores.
+
+Appendix 4 lists all four formulas in order.
+
+\newpage
+
+## Appendix 4: the formulas in order
+
+The four formulas used in this summary, in the order they are used. All results are in points on the 0 to 2 scale, not percentage points.
+
+**Symbols used in this appendix:**
+
+- $N$ = the **population** size: the number of question-answer pairs in the month.
+- $n$ = the **sample** size: the number of question-answer pairs reviewed in the month.
+- $k_0$, $k_1$, $k_2$ = the numbers of question-answer pairs in the sample that scored 0, 1 and 2 (so $k_0 + k_1 + k_2 = n$).
+- $c$ = how close the sample average needs to be to the population average, in points on the 0 to 2 scale (for example, 0.10).
+- $\sigma$ (sigma) = the spread of the scores in the population; always set to 1, the worst case.
+- $w$ = a short name for the number inside $\Phi$, worked out from $c$, $\sigma$, $n$ and $N$.
+- $\Phi$ = the area under the bell curve from the far left up to the number in brackets (`NORM.S.DIST(w, TRUE)` in Excel).
+- $P(n, N, c)$ = the probability that the sample average is within $\pm\, c$ points of the population average.
+- $\bar{x}$ = the **sample average**, the estimate of the population average.
+- $s^2$ = the spread of the scores in the sample.
+- 1.96 = the number that gives 95% (95% of the bell curve lies between $-1.96$ and $+1.96$).
+- Uncertainty = the "plus or minus" around the sample average, in points.
+
+**Formula 1. Choosing the sample size** (once, before sampling; Appendix 1). The probability that the sample average is within $\pm\, c$ points of the population average:
+
+$$w \;=\; \frac{c}{\sigma}\,\sqrt{\frac{n\,(N-1)}{N-n}} \qquad\qquad P(n, N, c) \;=\; 2\,\Phi(w) - 1, \qquad \sigma = 1$$
+
+Select a sample size $n$ that fits the resources available for reviewing, put it into the formula with the chosen $c$, and check whether $P(n, N, c)$ reaches the required level (95%). If it does, the sample size is suitable; if not, increase $n$ (or accept a wider $c$) and check again. For example, $P$({{N_BIG}}, {{POP_BIG}}, 0.10) = {{P_PCT}}, which is above 95%.
+
+**Formula 2. The sample average** (each month; Appendix 2):
+
+$$\bar{x} \;=\; \frac{(0 \times k_0) + (1 \times k_1) + (2 \times k_2)}{n}$$
+
+**Formula 3. The spread of the scores** (each month; Appendix 2):
+
+$$s^2 \;=\; \frac{\big[(0 \times k_0) + (1 \times k_1) + (4 \times k_2)\big] \;-\; \big[n \times \bar{x}^2\big]}{n - 1}$$
+
+**Formula 4. The uncertainty** (each month; Appendix 2):
+
+$$\text{Uncertainty} \;=\; 1.96 \times \sqrt{\frac{s^2}{n} \times \frac{N-n}{N-1}}$$
+
+**Result to report:** $\bar{x} \pm \text{Uncertainty}$ points. With the example above ($N$ = {{POP_BIG}}, $n$ = {{N_BIG}}, $k_0$ = {{K0}}, $k_1$ = {{K1}}, $k_2$ = {{K2}}): $\bar{x}$ = {{XBAR3}}, $s^2$ = {{S2}} and Uncertainty = {{UNC4}}, so the result is {{XBAR}} $\pm$ {{UNC}} points.
+)---"
+
+values <- list(
+  MONTH = month, N_SMALL = big(n), N_BIG = big(n), POP_BIG = big(N),
+  K0 = k0, K1 = k1, K2 = k2,
+  XBAR = f2(xbar), UNC = f2(unc), LO = f2(lo), HI = f2(hi),
+  XBAR3 = sprintf("%.3f", xbar), P_PCT = sprintf("%.1f\\%%", 100 * P), S2 = sprintf("%.4f", s2), UNC4 = sprintf("%.4f", unc))
+
+# put the values in place of {{NAME}} (literal replacement, no special characters)
+for (k in names(values)) {
+  key <- paste0("{{", k, "}}")
+  template <- gsub(key, as.character(values[[k]]), template, fixed = TRUE)
+}
+stopifnot(!grepl("{{", template, fixed = TRUE))   # every placeholder was filled
+
+writeLines(enc2utf8(template), "section_3d_appendix4.Rmd", useBytes = TRUE)
+rmarkdown::render("section_3d_appendix4.Rmd", output_file = "section_3d_appendix4.docx", quiet = TRUE)
+message("Saved section_3d_appendix4.docx in ", getwd())
