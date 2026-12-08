@@ -1,0 +1,282 @@
+# =============================================================
+# EXPERIMENT: A NEW APPENDIX 3 - THE MOST VARIATION POSSIBLE (THE WORST CASE)
+#
+# A stand-alone script: it makes only this appendix, so it can be checked on its own
+# before it goes into the executive summary. Three parts: derivations, a 3D plot of the
+# spread (Figure 3), and why a larger spread gives a smaller probability (Figure 4).
+#
+# Copy, paste and run. It saves four files in your working directory (getwd()):
+#   appendix_figure3.png   (the 3D plot of sigma^2, made with base R: no extra packages)
+#   appendix_figure4.png   (two bell curves: Phi(w) for sigma = 0.5 and sigma = 1)
+#   appendix3.Rmd
+#   appendix3.docx
+# Packages: rmarkdown (installed if missing)
+# =============================================================
+
+if (!requireNamespace("rmarkdown", quietly = TRUE)) install.packages("rmarkdown")
+
+# #############################################################
+# 1. FIGURE 3: sigma^2 as a height over every possible mix of scores
+# #############################################################
+# p1 = share of 1s, p2 = share of 2s; the share of 0s is p0 = 1 - p1 - p2
+g  <- seq(0, 1, length.out = 201)     # a fine grid, so the slanted edge looks smooth
+s2 <- outer(g, g, function(p1, p2) {
+  v <- (p1 + 4 * p2) - (p1 + 2 * p2)^2           # sigma^2
+  v[p1 + p2 > 1 + 1e-9] <- NA                      # not a possible mix (shares above 1)
+  v
+})
+s2_min <- min(s2, na.rm = TRUE); s2_max <- max(s2, na.rm = TRUE)
+cat(sprintf("Over every possible mix: smallest sigma^2 = %.4f, largest sigma^2 = %.4f\n", s2_min, s2_max))
+
+# colour each small facet by its height (sigma^2)
+nr <- nrow(s2); nc <- ncol(s2)
+facet <- (s2[-1, -1] + s2[-1, -nc] + s2[-nr, -1] + s2[-nr, -nc]) / 4
+# colour scale: viridis, mixed with some white to make it brighter.
+# brighten = 0 is plain viridis; 0.2 = 20% white mixed in; try 0.3 or 0.4 for brighter still.
+# (the colour bar uses the same colours, so the surface and the bar always match)
+# other scales to try instead of "viridis": "Plasma", "Mako", "YlGnBu", "Spectral" (see hcl.pals())
+brighten <- 0.2
+pal   <- hcl.colors(100, "viridis")
+rgbm  <- col2rgb(pal) / 255
+rgbm  <- rgbm + brighten * (1 - rgbm)
+pal   <- rgb(rgbm[1, ], rgbm[2, ], rgbm[3, ])
+fcol  <- pal[pmax(1, ceiling(100 * facet))]
+
+# points: A = largest variance, B, C, D = smallest variance (the corners);
+# (what each point means is explained in the bullets under the figure)
+key <- data.frame(id = c("A", "B", "C", "D"), p1 = c(0, 0, 1, 0), p2 = c(0.5, 0, 0, 1),
+                  v = c(1, 0, 0, 0), col = c("red", "black", "black", "black"))
+png("appendix_figure3.png", width = 1900, height = 1400, res = 220)
+layout(matrix(1:2, nrow = 1), widths = c(1.75, 0.22))
+par(mar = c(1.8, 1.2, 2.5, 0.5))
+
+# the same view is used three times: (1) an empty call to get the projection, (2) grey back
+# walls with grid lines, (3) the coloured surface drawn on top (par(new = TRUE) keeps the same view)
+view <- function(colours) {
+  persp(g, g, s2, theta = 35, phi = 22, d = 50, expand = 0.85, zlim = c(0, 1.1),
+        col = colours, border = NA, box = FALSE, scale = TRUE,
+        shade = NA)   # shading OFF: no darkening, so the surface keeps the exact colours of the colour bar
+}
+pm <- view(NA)
+P3 <- function(x, y, z) trans3d(x, y, z, pm)
+wall <- function(x, y, z) polygon(P3(x, y, z), col = "grey93", border = "grey60")
+wall(c(0, 1, 1, 0), c(0, 0, 1, 1), c(0, 0, 0, 0))            # floor
+wall(c(0, 0, 0, 0), c(0, 1, 1, 0), c(0, 0, 1.1, 1.1))        # back wall at p1 = 0
+wall(c(0, 1, 1, 0), c(1, 1, 1, 1), c(0, 0, 1.1, 1.1))        # back wall at p2 = 1
+tk <- seq(0, 1, by = 0.2)
+for (t in tk) {                                              # grid lines on the walls
+  lines(P3(c(t, t), c(0, 1), c(0, 0)), col = "grey72", lwd = 1.1)       # floor
+  lines(P3(c(0, 1), c(t, t), c(0, 0)), col = "grey72", lwd = 1.1)
+  lines(P3(c(0, 0), c(t, t), c(0, 1.1)), col = "grey72", lwd = 1.1)     # wall p1 = 0
+  lines(P3(c(0, 0), c(0, 1), c(t, t)), col = "grey72", lwd = 1.1)
+  lines(P3(c(t, t), c(1, 1), c(0, 1.1)), col = "grey72", lwd = 1.1)     # wall p2 = 1
+  lines(P3(c(0, 1), c(1, 1), c(t, t)), col = "grey72", lwd = 1.1)
+}
+par(new = TRUE); view(fcol)                                  # the surface itself (no shading, so colours match the colour bar)
+
+# axis numbers and titles, written along the front edges
+ang <- function(p, q) { a <- P3(p[1], p[2], p[3]); b <- P3(q[1], q[2], q[3])
+                        atan2(b$y - a$y, b$x - a$x) * 180 / pi }
+lab <- sprintf("%.1f", tk)
+for (t in tk) {                                              # small tick marks on the three axes
+  lines(P3(c(t, t), c(0, -0.04), c(0, 0)), col = "grey30")
+  lines(P3(c(1, 1.04), c(t, t), c(0, 0)), col = "grey30")
+  lines(P3(c(1, 1.04), c(1, 1), c(t, t)), col = "grey30")
+}
+text(P3(tk, -0.11, 0), lab, cex = 0.75, col = "grey20")                      # p1, along the front-left edge
+text(P3(1.11, tk[-1], 0), lab[-1], cex = 0.75, col = "grey20")             # p2, along the front-right edge (its 0.0 sits beside C)
+text(P3(1.05, 1, tk[-1]), lab[-1], pos = 4, offset = 0.3, cex = 0.75, col = "grey20")  # sigma^2, up the right corner
+text(P3(0.5, -0.24, 0), "p1 (share of 1s)", cex = 0.85, srt = ang(c(0, 0, 0), c(1, 0, 0)))
+text(P3(1.26, 0.5, 0), "p2 (share of 2s)", cex = 0.85, srt = ang(c(1, 0, 0), c(1, 1, 0)))
+zt <- P3(1, 1, 0.55); text(zt$x + 0.17, zt$y, expression(sigma^2 ~ "(variance)"), cex = 0.85, srt = 90)
+title(main = "Variance of the scores for every possible mix", cex.main = 1)
+
+xy <- trans3d(key$p1, key$p2, key$v, pm)
+points(xy, pch = 19, col = key$col, cex = 1.5)
+# each point labelled with its letter and its (p1, p2, sigma^2) coordinates, placed on the side
+# away from the surface: A above, B to the left, C and D to the right
+labs <- c("A (0, 0.5, 1)", "B (0, 0, 0)", "C (1, 0, 0)", "D (0, 1, 0)")
+text(xy, labels = labs, pos = c(3, 2, 4, 4), offset = 0.6, cex = 0.95, font = 2,
+     col = c("red3", "black", "black", "black"), xpd = TRUE)
+# the function being plotted, and its constraints
+mtext(expression(sigma^2 == (p[1] + 4 * p[2]) - (p[1] + 2 * p[2])^2), side = 3, line = -0.6, adj = 0.05, cex = 0.8)
+mtext(expression(paste("with  ", p[1] >= 0, ",  ", p[2] >= 0, ",  ", p[1] + p[2] <= 1)), side = 3, line = -1.8, adj = 0.05, cex = 0.75)
+mtext("Labels: letter (p1, p2, variance)", side = 1, line = 0.6, adj = 0.05, cex = 0.65, font = 3)
+
+# the colour legend (a gradient bar): the colour repeats the height, for emphasis only
+par(mar = c(8, 0.5, 8, 3))
+image(x = 1, y = seq(0.005, 0.995, by = 0.01), z = matrix(seq(0.005, 0.995, by = 0.01), nrow = 1),
+      col = pal, axes = FALSE, xlab = "", ylab = "")
+axis(4, at = seq(0, 1, by = 0.25), labels = c("0", "0.25", "0.5", "0.75", "1"), las = 1, cex.axis = 0.75)
+box()
+mtext("\u03c3\u00b2", side = 3, line = 0.6, cex = 0.8, font = 2)
+
+dev.off()
+
+
+# #############################################################
+# 1a. FIGURE 4: Phi(w) for sigma = 0.5 and sigma = 1 (n = 100, N = 100,000, c = 0.10)
+# #############################################################
+root100 <- sqrt(100 * (100000 - 1) / (100000 - 100))      # 10.00
+bell_panel <- function(sg) {
+  w <- round(0.10 / sg * root100, 2)      # rounded as in the worked examples (2.00 and 1.00)
+  x <- seq(-3.5, 3.5, length.out = 701); y <- dnorm(x)
+  plot(x, y, type = "n", ylim = c(0, 0.5), yaxt = "n", bty = "n", xlab = "", ylab = "",
+       main = sprintf("sigma = %s:  w = (0.10 / %s) x %.2f = %.2f", format(sg), format(sg), root100, w),
+       cex.main = 0.85)
+  xs <- x[x <= w]
+  polygon(c(xs, w, -3.5), c(dnorm(xs), 0, 0), col = "#D6E6F5", border = NA)   # shaded = Phi(w)
+  lines(x, y, lwd = 1.5)
+  segments(w, 0, w, 0.44, lty = 2)
+  text(w, 0.47, sprintf("w = %.2f", w), cex = 0.8)
+  text(-1.6, 0.36, sprintf("Phi(%.2f) = %.4f\n(%.1f%% shaded)", w, pnorm(w), 100 * pnorm(w)), cex = 0.8, font = 2)
+}
+png("appendix_figure4.png", width = 2000, height = 700, res = 200)
+par(mfrow = c(1, 2), mar = c(2.5, 1, 2.5, 1))
+bell_panel(0.5); bell_panel(1)
+dev.off()
+
+# #############################################################
+# 2. THE TEXT
+# #############################################################
+template <- r"---(---
+title: "Appendix 3 (experiment)"
+output: word_document
+---
+
+## Appendix 3: the most variation possible (the worst case), and how the formula behaves
+
+This appendix has three parts. Part 1 derives the formulas for the population average $\mu$ and the population spread $\sigma^2$. Part 2 finds the smallest and largest spread (0 and 1). Part 3 shows what a small or large spread does to the probability in Appendix 1, which is why the largest spread, $\sigma = 1$, is used for Table 2.
+
+**Symbols used in this appendix:**
+
+- $N$ = the population size: the number of question-answer pairs in the month.
+- $y_1, y_2, \ldots, y_N$ = the scores (0, 1 or 2) of the question-answer pairs in the population.
+- $k_0$, $k_1$, $k_2$ = the numbers of question-answer pairs **in the population** that scored 0, 1 and 2 (so $k_0 + k_1 + k_2 = N$).
+- $p_0$, $p_1$, $p_2$ = the **shares** of the population that scored 0, 1 and 2 ($p_0 = k_0/N$, and so on; they add up to 1).
+- $\mu$ = the population average.
+- $\sigma^2$ = the population spread (the variance), and $\sigma$ its square root.
+- $\sum$ = "add them all up", over all $N$ question-answer pairs.
+- $n$ = the sample size, and $c$ = how close the sample average needs to be to the population average, in points.
+- $w$ = the number inside $\Phi$, worked out from $c$, $\sigma$, $n$ and $N$ (Appendix 1).
+- $\Phi$ = the area under the bell curve from the far left up to the number in brackets (Appendix 1).
+- $P$ = the probability that the sample average is within $\pm\, c$ points of the population average (Appendix 1).
+
+### Part 1. Derivations
+
+**The population average.** Exactly as for the sample average (Appendix 2, Formula 1), but over the whole population:
+
+$$\mu \;=\; \frac{\sum y_i}{N} \;=\; \frac{(0 \times k_0) + (1 \times k_1) + (2 \times k_2)}{N}$$
+
+**The population spread.** The spread is the average squared distance of the scores from $\mu$. Because this is the whole population, nothing is estimated, so the total is divided by $N$ (not $N - 1$):
+
+$$\sigma^2 \;=\; \frac{\sum (y_i - \mu)^2}{N}$$
+
+To use the counts, expand each square, $(y_i - \mu)^2 = y_i^2 - 2\,\mu\,y_i + \mu^2$, and add up over all $N$ question-answer pairs. Since $\sum y_i = N\,\mu$:
+
+$$\sum (y_i - \mu)^2 \;=\; \sum y_i^2 \;-\; 2\,\mu \times N\,\mu \;+\; N\,\mu^2 \;=\; \sum y_i^2 \;-\; N\,\mu^2$$
+
+Putting in the counts for $\sum y_i^2$ (the squared scores are $0^2 = 0$, $1^2 = 1$ and $2^2 = 4$) and dividing by $N$:
+
+$$\sigma^2 \;=\; \frac{\big[(0 \times k_0) + (1 \times k_1) + (4 \times k_2)\big] - \big[N \times \mu^2\big]}{N} \;=\; \left\{\frac{(0 \times k_0) + (1 \times k_1) + (4 \times k_2)}{N}\right\} \;-\; (\mu)^2$$
+
+This rearranged form gives exactly the same answer, but is simpler to calculate: it needs only the three counts and $\mu$, instead of the distance of every single score from $\mu$.
+
+**In terms of shares.** To look at every possible mix of scores at once, write the formulas in terms of **shares**: the share of the population that scored 0, 1 and 2,
+
+$$p_0 = \frac{k_0}{N}, \qquad p_1 = \frac{k_1}{N}, \qquad p_2 = \frac{k_2}{N}, \qquad \text{so} \qquad k_0 = p_0 N, \quad k_1 = p_1 N, \quad k_2 = p_2 N$$
+
+Every question-answer pair has exactly one score, so the shares add up to 1: $p_0 + p_1 + p_2 = 1$. Substituting $k_i = p_i N$ into the two formulas, every term has one $N$, which cancels:
+
+$$\mu \;=\; \frac{(0 \times p_0 N) + (1 \times p_1 N) + (2 \times p_2 N)}{N} \;=\; p_1 + 2p_2$$
+
+$$\sigma^2 \;=\; \left\{\frac{(0 \times p_0 N) + (1 \times p_1 N) + (4 \times p_2 N)}{N}\right\} - (\mu)^2 \;=\; (p_1 + 4p_2) \;-\; (p_1 + 2p_2)^2$$
+
+**Why $p_0$ is not in the formulas.** In the algebra, $p_0$ cancels out: it is always multiplied by a score of 0 ($0 \times p_0 = 0$). It is still known: since the shares add up to 1, knowing $p_1$ and $p_2$ gives $p_0 = 1 - p_1 - p_2$.
+
+### Part 2. The smallest and largest spread
+
+Part 1 ended with the most important result of this appendix: one equation that gives the spread for **any** mix of scores. It is plotted in Figure 3, with its constraints, to see where the spread is smallest and where it is largest.
+
+**The equation and its constraints:**
+
+$$\boxed{\;\sigma^2 \;=\; (p_1 + 4p_2) \;-\; (p_1 + 2p_2)^2, \qquad \text{with } p_1 \ge 0, \;\; p_2 \ge 0, \;\; p_1 + p_2 \le 1\;}$$
+
+The constraints say that no share can be negative and that the 1s and 2s together cannot be more than the whole population.
+
+**If you know two shares, you know the third.** The axes show only $p_1$ and $p_2$; the share of 0s is a simple subtraction, $p_0 = 1 - p_1 - p_2$. For example, at $p_1 = 0$ and $p_2 = 0.5$: $p_0 = 1 - 0 - 0.5 = 0.5$. The bullets under Figure 3 do this for each labelled point.
+
+**How to read Figure 3.**
+
+- The two flat directions show the share of 1s ($p_1$) and the share of 2s ($p_2$). Each spot under the curved surface is one possible mix of scores.
+- The height of the surface above a spot is the spread, $\sigma^2$, for that mix. The higher it is, the more spread out the scores are.
+- The colour shows the same thing as the height, only to make it easier to see: dark purple is a spread of 0 and yellow is a spread of 1 (see the bar beside the plot).
+- Each labelled point shows a letter and three numbers: ($p_1$, $p_2$, $\sigma^2$). They are explained under the figure.
+
+**And now, the plot.** Figure 3 shows the equation $\sigma^2 = (p_1 + 4p_2) - (p_1 + 2p_2)^2$ drawn for every possible mix of scores allowed by the constraints.
+
+**Figure 3. The spread of the scores, $\sigma^2$, for every possible mix of scores**
+
+![](appendix_figure3.png){width=100%}
+
+**The labelled points.** For each one, the share of 0s comes from $p_0 = 1 - p_1 - p_2$, and the spread from $\sigma^2 = (p_1 + 4p_2) - (p_1 + 2p_2)^2$:
+
+- **A, the largest spread: half 0s and half 2s.** $p_1 = 0$ and $p_2 = 0.5$, so $p_0 = 1 - 0 - 0.5 = 0.5$.\
+  $\sigma^2 = (0 + 4 \times 0.5) - (0 + 2 \times 0.5)^2 = 2 - 1 = 1$
+- **B, the smallest spread: all 0s.** $p_1 = 0$ and $p_2 = 0$, so $p_0 = 1 - 0 - 0 = 1$.\
+  $\sigma^2 = (0 + 4 \times 0) - (0 + 2 \times 0)^2 = 0 - 0 = 0$
+- **C, the smallest spread: all 1s.** $p_1 = 1$ and $p_2 = 0$, so $p_0 = 1 - 1 - 0 = 0$.\
+  $\sigma^2 = (1 + 4 \times 0) - (1 + 2 \times 0)^2 = 1 - 1 = 0$
+- **D, the smallest spread: all 2s.** $p_1 = 0$ and $p_2 = 1$, so $p_0 = 1 - 0 - 1 = 0$.\
+  $\sigma^2 = (0 + 4 \times 1) - (0 + 2 \times 1)^2 = 4 - 4 = 0$
+
+**So the smallest spread is 0 and the largest is 1.** The smallest happens when every question-answer pair has the same score. The largest, $\sigma^2 = 1$, happens with half 0s and half 2s: the scores are as far apart as the 0 to 2 scale allows, which is logically the most varied a population can be.
+
+### Part 3. What a small or large spread does to the probability
+
+Part 2 showed that the spread is between 0 and 1. This part shows what a smaller or larger spread does to the probability $P(n, N, c)$ from Appendix 1, for the same $c$, $n$ and $N$:
+
+$$w \;=\; \frac{c}{\sigma}\,\sqrt{\frac{n\,(N-1)}{N-n}} \qquad\qquad P(n, N, c) \;=\; 2\,\Phi(w) - 1$$
+
+1. **$\sigma$ changes $w$.** $\sigma$ is on the bottom of the fraction, so a **bigger $\sigma$ gives a smaller $w$**, and a **smaller $\sigma$ gives a bigger $w$**.
+2. **$w$ changes $\Phi(w)$.** A bigger $w$ shades more of the bell curve, so $\Phi(w)$ is bigger; a smaller $w$ shades less, so $\Phi(w)$ is smaller (Figure 4).
+3. **$\Phi(w)$ changes the probability.** $P = 2\,\Phi(w) - 1$, so a bigger $\Phi(w)$ gives a bigger probability and a smaller $\Phi(w)$ a smaller one.
+
+So a bigger spread always gives a smaller probability.
+
+**Figure 4. $\Phi(w)$ with a small spread ($\sigma = 0.5$, left) and the largest spread ($\sigma = 1$, right), for $n$ = 100, $N$ = 100,000 and $c$ = 0.10 points**
+
+![](appendix_figure4.png){width=100%}
+
+**Example 1: a small spread.** Let $c$ = 0.10 points, $n$ = 100, $N$ = 100,000 and $\sigma$ = 0.5.
+
+- **Step 1. Find $w$.** $\;w = \dfrac{0.10}{0.5}\sqrt{\dfrac{100 \times (100{,}000 - 1)}{100{,}000 - 100}} = 0.2 \times 10.00 = 2.00$
+- **Step 2. Find $P$.** $\;\Phi(2.00) = {{PHI_2}}$, so $P = 2 \times {{PHI_2}} - 1 = {{P_2}}$, or **{{P_2_PCT}}**.
+
+In Excel: `=2*NORM.S.DIST(0.10/0.5*SQRT(100*(100000-1)/(100000-100)),TRUE)-1` gives {{P_2}}.
+
+**Example 2: the largest spread.** Let $c$ = 0.10 points, $n$ = 100, $N$ = 100,000 and $\sigma$ = 1.
+
+- **Step 1. Find $w$.** $\;w = \dfrac{0.10}{1}\sqrt{\dfrac{100 \times (100{,}000 - 1)}{100{,}000 - 100}} = 0.1 \times 10.00 = 1.00$
+- **Step 2. Find $P$.** $\;\Phi(1.00) = {{PHI_1}}$, so $P = 2 \times {{PHI_1}} - 1 = {{P_1}}$, or **{{P_1_PCT}}**.
+
+In Excel: `=2*NORM.S.DIST(0.10/1*SQRT(100*(100000-1)/(100000-100)),TRUE)-1` gives {{P_1}}.
+
+**Comparing the two.** Everything is the same except the spread. Doubling the spread from 0.5 to 1 halves $w$ (from 2.00 to 1.00), and the probability drops from {{P_2_PCT}} to {{P_1_PCT}}.
+
+So the largest spread, $\sigma = 1$, gives the lowest probability. A sample size that reaches 95% with $\sigma = 1$ therefore reaches at least 95% for every possible population, which is why Table 2 uses $\sigma = 1$.
+)---"
+
+# values for the probability example (n = 100, N = 100,000, c = 0.10)
+values <- list(
+  MIN = sprintf("%.2f", s2_min), MAX = sprintf("%.2f", s2_max),
+  PHI_2 = sprintf("%.4f", pnorm(2)), P_2 = sprintf("%.3f", 2 * round(pnorm(2), 4) - 1),
+  PHI_1 = sprintf("%.4f", pnorm(1)), P_1 = sprintf("%.3f", 2 * round(pnorm(1), 4) - 1),
+  P_2_PCT = sprintf("%.1f%%", 100 * (2 * round(pnorm(2), 4) - 1)),
+  P_1_PCT = sprintf("%.1f%%", 100 * (2 * round(pnorm(1), 4) - 1)))
+for (k in names(values)) template <- gsub(paste0("{{", k, "}}"), values[[k]], template, fixed = TRUE)
+stopifnot(!grepl("{{", template, fixed = TRUE))   # every placeholder was filled
+
+writeLines(enc2utf8(template), "appendix3.Rmd", useBytes = TRUE)
+rmarkdown::render("appendix3.Rmd", output_file = "appendix3.docx", quiet = TRUE)
+message("Saved appendix_figure3.png, appendix_figure4.png and appendix3.docx in ", getwd())
