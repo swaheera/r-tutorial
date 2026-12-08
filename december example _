@@ -1,0 +1,957 @@
+# =============================================================
+# EXECUTIVE SUMMARY
+#
+# Copy, paste and run. Everything is saved straight into your working directory
+# (check it with getwd(); change it with setwd() before running). Files with the
+# same names are overwritten, so close any that are open in Word first:
+#
+#   executive_summary_figure1.png, executive_summary_figure2.png  (made first)
+#   executive_summary.Rmd, executive_summary.docx                  (then the Word document,
+#                                                                   which uses the two figures)
+#   (Word only. For a PDF, open the .docx in Word and use File > Save As > PDF.)
+#
+# Every cell of the table comes from the formula
+#     % = 2 * Phi( c * sqrt( n (N - 1) / (N - n) ) ) - 1
+# which assumes the scores are as spread out as they can be (the hardest case).
+# Every number in the text (500 question-answer pairs, +/- 0.10 points, and so on)
+# is read from the table, so the text always matches the table.
+#
+# Packages: ggplot2, rmarkdown and zip (installed below if missing).
+# =============================================================
+
+
+# ---- inputs ----
+N       <- 100000                                # question-answer pairs in the month (the population)
+target  <- 0.95                                  # we want to land this close at least 95% of the time
+margins <- c(0.05, 0.10, 0.15, 0.20, 0.25)       # how close, in points on the 0 to 2 scale
+n_rows  <- c(100, 150, 200, 250, 500, 750, 1000, 1500, 2000)   # sample sizes (the formula works well from 100)
+include_appendix <- TRUE                         # FALSE leaves out both appendices
+# page numbers for the typed contents list. Word decides where pages break, so after the
+# first run, open executive_summary.docx, check these against it, fix them here and run again
+# (or simply edit the numbers in Word).
+contents_pages <- c(
+  "1. Key finding" = 3, "2. Background" = 3, "3. Methodology" = 5,
+  "3a. Allowing for the maximum variation in scores" = 5,
+  "3b. Sample size and precision" = 6,
+  "3c. Interpreting the 95% level" = 6,
+  "4. Results" = 7, "4a. Interpretation of Table 2" = 7, "4b. Recommended sample size" = 7,
+  "5. Assumptions" = 8, "6. Limitations" = 8, "7. Recommendations" = 9, "8. Conclusion" = 9,
+  "Appendix 1: the formula behind Table 2, and how to use it" = 10,
+  "Appendix 2: calculating the sample average and its uncertainty each month" = 12,
+  "Appendix 3: the most variation possible (the worst case), and how the formula behaves" = 15)
+example_counts   <- c(75, 150, 275)               # Appendix 2 example: how many in the sample scored 0, 1 and 2
+
+for (p in c("ggplot2", "rmarkdown", "zip")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+library(ggplot2)
+
+
+
+# #############################################################
+# 1. THE FORMULA AND THE TABLE (rows = sample sizes, columns = margins)
+# #############################################################
+
+# chance that the sample average is within +/- c of the population average
+# (sigma = 1 is the largest spread possible with scores of 0, 1 and 2: the hardest case)
+pct_formula <- function(N, n, c, sigma = 1) {
+  2 * pnorm(c * sqrt(n * (N - 1) / (N - n)) / sigma) - 1
+}
+
+tab <- outer(n_rows, margins, function(n, c) pct_formula(N, n, c))
+cat("Table (%):\n"); print(round(100 * tab, 1))
+
+
+# the smallest sample size that reaches the target, for each margin (NA if none does)
+first_ok_of <- function(tab) sapply(seq_along(margins), function(j) {
+  ok <- which(tab[, j] >= target)
+  if (length(ok)) n_rows[min(ok)] else NA
+})
+
+
+# #############################################################
+# 2. FIGURES 1 AND 2: the five terms, with a jar of 138 question-answer pairs
+#     (red = scored 0, yellow = 1, green = 2, grey = not reviewed yet).
+#     Figure 1 (in theory): all 138 are reviewed, so the sample is the whole population.
+#     Figure 2 (in real life): only a random sample of 40 is reviewed.
+#     Saves executive_summary_figure1.png and executive_summary_figure2.png.
+# #############################################################
+local({
+  # ---- the population (138 question-answer pairs) and the 40 picked for review ----
+  population <- c(1,2,0,2,1,1,2,1,1,0,2,1,1,2,1,1,0,1,0,0,2,0,1,2,2,2,1,0,0,2,1,0,2,2,2,2,0,1,1,0,
+                  2,2,2,0,2,1,1,2,0,2,2,2,0,2,0,0,2,2,2,1,0,0,2,2,2,0,0,2,2,2,0,1,2,1,2,0,2,2,2,2,
+                  2,0,2,0,2,0,2,0,1,1,2,0,1,0,0,1,0,2,1,2,2,1,2,2,2,1,1,0,2,0,0,0,0,2,2,0,1,1,2,1,
+                  2,2,2,1,1,1,0,0,0,1,1,1,2,2,2,2,2,2)
+  picked <- c(69,9,61,35,121,102,120,37,117,10,38,99,58,62,15,29,51,135,19,93,83,90,127,55,106,
+              129,32,111,95,11,91,98,131,17,57,64,130,52,23,26)
+
+  N        <- length(population)
+  n_sample <- length(picked)
+  sample   <- population[picked]
+
+  true_avg <- mean(population)
+  est      <- mean(sample)
+  margin   <- 1.96 * sd(sample) / sqrt(n_sample) * sqrt((N - n_sample) / (N - 1))   # 95% margin
+
+  sample_counts <- sapply(0:2, function(s) sum(sample == s))
+  pop_counts    <- sapply(0:2, function(s) sum(population == s))
+
+  pct <- function(v) sprintf("%.2f", v)                # average score, in points (0 to 2)
+
+  # ---- ball positions in the jar ----
+  spots <- do.call(rbind, lapply(0:11, function(row) {
+    x <- 1.85 + (0:11) * 0.65 + ifelse(row %% 2 == 1, 0.32, 0)
+    y <- 3.8 + row * 0.63
+    data.frame(x = x[x < 9.1], y = y)
+  }))
+
+  # ---- style ----
+  ink  <- "#191919"; soft <- "#6b6b6b"
+  fill_col <- c("#F7C1C1", "#FAE08A", "#C0DD97")   # light red, yellow, green
+  edge_col <- c("#E24B4A", "#C99A06", "#639922")
+  grey_fill <- "#E4E2DC"; grey_edge <- "#A8A69E"; jar_edge <- "#B4B2A9"
+  star_col  <- "#0C447C"; bar_col <- "#444441"
+  L  <- function(pt) pt / .pt                     # line width in points
+  TS <- function(pt) pt / .pt                     # text size in points
+
+  # =============================================================
+  # A tiny "canvas": collect shapes, lines, arrows and text, then draw them in one plot
+  # =============================================================
+  new_canvas <- function() {
+    cv <- new.env()
+    cv$shapes <- list(); cv$top <- list(); cv$lines <- list(); cv$arrows <- list(); cv$texts <- list()
+    cv$maths <- list()                               # formulas, drawn with plotmath
+    cv$id <- 0
+    cv
+  }
+
+  circle_pts <- function(x, y, r, n = 48) {
+    t <- seq(0, 2 * pi, length.out = n)
+    data.frame(x = x + r * cos(t), y = y + r * sin(t))
+  }
+
+  rrect_pts <- function(x, y, w, h, r, n = 12) {
+    arc <- function(cx, cy, a0, a1) {
+      t <- seq(a0, a1, length.out = n)
+      data.frame(x = cx + r * cos(t), y = cy + r * sin(t))
+    }
+    rbind(arc(x + w - r, y + r, -pi / 2, 0), arc(x + w - r, y + h - r, 0, pi / 2),
+          arc(x + r, y + h - r, pi / 2, pi), arc(x + r, y + r, pi, 3 * pi / 2))
+  }
+
+  add_shape <- function(cv, pts, fill, col, lwd = 1.1, lty = "solid", on_top = FALSE) {
+    cv$id <- cv$id + 1
+    pts$id <- cv$id; pts$fill <- fill; pts$col <- col; pts$lwd <- L(lwd); pts$lty <- lty
+    if (on_top) cv$top[[length(cv$top) + 1]] <- pts else cv$shapes[[length(cv$shapes) + 1]] <- pts
+  }
+
+  add_line <- function(cv, x1, y1, x2, y2, col = soft, lwd = 1.3) {
+    cv$lines[[length(cv$lines) + 1]] <- data.frame(x = x1, y = y1, xend = x2, yend = y2, col = col, lwd = L(lwd))
+  }
+
+  add_arrow <- function(cv, x1, y1, x2, y2) {
+    cv$arrows[[length(cv$arrows) + 1]] <- data.frame(x = x1, y = y1, xend = x2, yend = y2)
+  }
+
+  # a formula written in R's plotmath, e.g. "bar(x) == frac(sum(x), n)"
+  say_math <- function(cv, x, y, expr, size = 18, col = ink, hjust = 0.5) {
+    cv$maths[[length(cv$maths) + 1]] <- data.frame(x = x, y = y, label = expr, size = TS(size),
+                                                   col = col, hjust = hjust)
+  }
+
+  say <- function(cv, x, y, label, size = 13, bold = FALSE, col = ink, italic = FALSE, hjust = 0.5) {
+    face <- if (bold) "bold" else if (italic) "italic" else "plain"
+    cv$texts[[length(cv$texts) + 1]] <- data.frame(x = x, y = y, label = label, size = TS(size),
+                                                   col = col, face = face, hjust = hjust)
+  }
+
+  # ---- building blocks ----
+  ball       <- function(cv, x, y, s, r = 0.31) add_shape(cv, circle_pts(x, y, r), fill_col[s + 1], edge_col[s + 1])
+  grey_ball  <- function(cv, x, y, r = 0.31) add_shape(cv, circle_pts(x, y, r), grey_fill, grey_edge)
+  empty_spot <- function(cv, x, y, r = 0.31) add_shape(cv, circle_pts(x, y, r), NA, "#C9C7BE", lwd = 1, lty = "22")
+  star <- function(cv, x, y, r = 0.35) {           # five-pointed star drawn as a shape
+    a  <- pi / 2 + (0:9) * pi / 5
+    rr <- rep(c(r, r * 0.42), 5)
+    add_shape(cv, data.frame(x = x + rr * cos(a), y = y + rr * sin(a)), star_col, "white", lwd = 1, on_top = TRUE)
+  }
+
+  jar <- function(cv, dx = 0, dy = 0) {
+    add_shape(cv, rrect_pts(2.6 + dx, 11.6 + dy, 5.6, 0.7, 0.2), "white", jar_edge, lwd = 1.4)
+    add_shape(cv, rrect_pts(1.2 + dx, 3.2 + dy, 8.4, 8.4, 0.6), "white", jar_edge, lwd = 1.4)
+  }
+
+  jar_balls <- function(cv, dx, dy, mode) {
+    # mode: "grey", "grey_taken" (sampled ones left as empty spots), "colour"
+    for (i in seq_len(N)) {
+      x <- spots$x[i] + dx; y <- spots$y[i] + dy
+      if (mode == "colour") ball(cv, x, y, population[i])
+      else if (mode == "grey_taken" && i %in% picked) empty_spot(cv, x, y)
+      else grey_ball(cv, x, y)
+      # the ID of each question-answer pair (faint where it has been taken out for the sample)
+      say(cv, x, y, paste0("#\n", i), 7.5, bold = TRUE, col = if (mode == "grey_taken" && i %in% picked) "#B9B7AE" else "#333333")
+    }
+  }
+
+  sample_balls <- function(cv, x_left, y_top) {
+    ord <- order(picked)                             # show the sample in ID order (#9, #10, #11, ...)
+    for (k in seq_along(ord)) {
+      i <- ord[k]; r <- (k - 1) %/% 10; c <- (k - 1) %% 10
+      ball(cv, x_left + c * 0.63, y_top - r * 0.72, sample[i])
+      say(cv, x_left + c * 0.63, y_top - r * 0.72, paste0("#\n", picked[i]), 7.5, bold = TRUE, col = "#333333")
+    }
+  }
+
+  # how an average is worked out: one line per colour, then points out of possible points
+  working <- function(cv, x, y, counts, total, label) {
+    names <- c("red", "yellow", "green")
+    for (s in 0:2) {
+      yy <- y - s * 0.75
+      ball(cv, x - 3.0, yy, s, r = 0.22)
+      unit <- if (s == 1) "point" else "points"
+      say(cv, x - 2.55, yy, sprintf("%d %s  x %d %s  =  %d", counts[s + 1], names[s + 1], s, unit, counts[s + 1] * s),
+          12.5, hjust = 0)
+    }
+    points <- sum(counts * 0:2)
+    say(cv, x, y - 2.45, sprintf("%d points from %d question-answer pairs, out of %d possible", points, total, 2 * total), 12, col = soft)
+    say(cv, x, y - 3.3, sprintf("%s = %d / %d = %.2f points", label, points, total, points / total), 14, bold = TRUE)
+  }
+
+  # number line from 0 to 2 points; returns a function mapping an average (0 to 2) to x
+  number_line <- function(cv, x_left, width, yl) {
+    X <- function(v) x_left + v / 2 * width
+    add_line(cv, X(0), yl, X(2), yl)
+    for (v in c(0, 0.5, 1, 1.5, 2)) {
+      add_line(cv, X(v), yl - 0.15, X(v), yl + 0.15, lwd = 1)
+      say(cv, X(v), yl - 0.65, format(v), 11, col = soft)
+    }
+    X
+  }
+
+  estimate_bar <- function(cv, X, y) {
+    add_line(cv, X(est - margin), y, X(est + margin), y, col = bar_col, lwd = 2.5)
+    for (v in c(est - margin, est + margin)) add_line(cv, X(v), y - 0.22, X(v), y + 0.22, col = bar_col, lwd = 2.5)
+    add_shape(cv, circle_pts(X(est), y, 0.24), "white", bar_col, lwd = 2.2, on_top = TRUE)
+  }
+
+  estimate_key <- function(cv, x, y) {
+    add_line(cv, x - 0.45, y, x + 0.45, y, col = bar_col, lwd = 2.5)
+    add_shape(cv, circle_pts(x, y, 0.2), "white", bar_col, lwd = 2, on_top = TRUE)
+    say(cv, x + 0.75, y, sprintf("Sample average %s \u00b1 %s", pct(est), pct(margin)), 12.5, hjust = 0)
+  }
+
+  colour_key <- function(cv, x_text, x_start, step, y) {
+    say(cv, x_text, y, "Key:", 12, col = soft, hjust = 0)
+    labs <- c("Red = scored 0", "Yellow = scored 1", "Green = scored 2", "Grey = not reviewed yet")
+    for (i in 0:3) {
+      x0 <- x_start + i * step
+      if (i < 3) ball(cv, x0, y, i, r = 0.22) else grey_ball(cv, x0, y, r = 0.22)
+      say(cv, x0 + 0.45, y, labs[i + 1], 12, col = soft, hjust = 0)
+    }
+  }
+
+  # ---- draw everything collected on a canvas ----
+  render <- function(cv, xlim, ylim, file, width, height, dpi = 130) {
+    shapes <- do.call(rbind, cv$shapes)
+    top    <- if (length(cv$top)) do.call(rbind, cv$top) else NULL
+    lines  <- if (length(cv$lines)) do.call(rbind, cv$lines) else NULL
+    arrows <- if (length(cv$arrows)) do.call(rbind, cv$arrows) else NULL
+    texts  <- do.call(rbind, cv$texts)
+
+    poly <- function(d) geom_polygon(data = d, aes(x, y, group = id, fill = fill, colour = col,
+                                                   linewidth = lwd, linetype = lty))
+    p <- ggplot() + poly(shapes)
+    if (!is.null(lines))  p <- p + geom_segment(data = lines, aes(x, y, xend = xend, yend = yend,
+                                                                  colour = col, linewidth = lwd), lineend = "butt")
+    if (!is.null(arrows)) p <- p + geom_segment(data = arrows, aes(x, y, xend = xend, yend = yend),
+                                                colour = soft, linewidth = L(1.6),
+                                                arrow = arrow(type = "closed", length = unit(0.16, "in")))
+    if (!is.null(top))    p <- p + poly(top)
+    if (length(cv$maths)) p <- p + geom_text(data = do.call(rbind, cv$maths),
+                                              aes(x, y, label = label, size = size, colour = col, hjust = hjust),
+                                              parse = TRUE, vjust = 0.5)
+    p <- p +
+      geom_text(data = texts, aes(x, y, label = label, size = size, colour = col, fontface = face, hjust = hjust),
+                vjust = 0.5, lineheight = 1.1) +
+      scale_fill_identity() + scale_colour_identity() + scale_linewidth_identity() +
+      scale_linetype_identity() + scale_size_identity() +
+      coord_fixed(xlim = xlim, ylim = ylim, expand = FALSE, clip = "off") +
+      theme_void() +
+      theme(plot.background = element_rect(fill = "white", colour = NA), plot.margin = margin(0, 0, 0, 0))
+    ggsave(file, p, width = width, height = height, dpi = dpi, bg = "white")
+    message("saved ", file)
+    invisible(p)
+  }
+
+
+  # a numbered circle, matching the five terms in the text
+  badge <- function(cv, x, y, k) {
+    add_shape(cv, circle_pts(x, y, 0.36), "white", ink, lwd = 1.4, on_top = TRUE)
+    say(cv, x, y, as.character(k), 12, bold = TRUE)
+  }
+  # title, then the colour key in two columns (k = 3 leaves out grey)
+  title_and_key <- function(cv, title, k) {
+    say(cv, 0.6, 16.1, title, 19, bold = TRUE, hjust = 0)
+    say(cv, 0.6, 15.0, "Key:", 12, col = soft, hjust = 0)
+    labs <- c("Red = a question-answer pair that scored 0", "Yellow = a question-answer pair that scored 1",
+              "Green = a question-answer pair that scored 2", "Grey = a question-answer pair not reviewed (score unknown)")
+    for (i in 0:(k - 1)) {
+      x0 <- 2.4 + (i %% 2) * 12.0; y0 <- 15.0 - (i %/% 2) * 0.65
+      if (i < 3) ball(cv, x0, y0, i, r = 0.22) else grey_ball(cv, x0, y0, r = 0.22)
+      say(cv, x0 + 0.45, y0, labs[i + 1], 12, col = soft, hjust = 0)
+    }
+  }
+  # one line per colour: how many, times the points, equals
+  counts_lines <- function(cv, x, y, counts) {
+    nm <- c("red", "yellow", "green")
+    for (s in 0:2) {
+      yy <- y - s * 0.65
+      ball(cv, x - 3.0, yy, s, r = 0.22)
+      say(cv, x - 2.55, yy, sprintf("%d %s  x %d %s  =  %d", counts[s + 1], nm[s + 1], s,
+                                    if (s == 1) "point" else "points", counts[s + 1] * s), 12.5, hjust = 0)
+    }
+  }
+  report_head <- function(cv, value, sub) {
+    say(cv, 28.5, 11.6, "Reported", 16, bold = TRUE)
+    say(cv, 28.5, 10.75, "Sample average \u00b1 uncertainty", 13, col = soft)
+    say(cv, 28.5, 9.85, value, 25, bold = TRUE)
+    say(cv, 28.5, 8.95, sub, 12, col = soft)
+  }
+  save_figure <- function(cv, file) render(cv, xlim = c(0, 34), ylim = c(-0.1, 16.7), file = file, dpi = 200,
+                                           width = 17, height = 17 * 16.8 / 34)
+
+  # ---- Figure 1: in theory, the sample is the whole population ----
+  cv <- new_canvas()
+  title_and_key(cv, "Figure 1. In theory: with unlimited resources, the sample is the whole population", 3)
+  jar(cv); jar_balls(cv, 0, 0, "colour")
+  badge(cv, 1.0, 13.1, 1); say(cv, 1.6, 13.1, sprintf("Population: %d question-answer pairs", N), 14, bold = TRUE, hjust = 0)
+  say(cv, 5.4, 2.65, "Every score is known", 12.5, col = soft)
+  badge(cv, 0.95, 1.75, 2); say(cv, 1.5, 1.75, sprintf("Population average = %s points", pct(true_avg)), 14, bold = TRUE, hjust = 0)
+  say(cv, 5.4, 1.0, "(known: every question-answer pair is reviewed)", 11.5, col = soft, italic = TRUE)
+  add_arrow(cv, 9.9, 7.4, 12.9, 7.4)
+  say(cv, 11.4, 8.3, sprintf("Take out all %d", N), 12.5, bold = TRUE); say(cv, 11.4, 6.5, "(review every one)", 12)
+  # the sample: the same outline and the same balls in the same places, so it is clearly all of them
+  add_shape(cv, rrect_pts(13.2, 3.2, 8.4, 8.4, 0.6), NA, jar_edge, lwd = 1.4, lty = "42")
+  jar_balls(cv, 12, 0, "colour")
+  badge(cv, 13.3, 13.1, 3); say(cv, 13.9, 13.1, sprintf("Sample: all %d question-answer pairs", N), 14, bold = TRUE, hjust = 0)
+  say(cv, 17.4, 12.25, "(the whole population, in the same order)", 11.5, col = soft, italic = TRUE)
+  counts_lines(cv, 17.4, 2.65, pop_counts)
+  badge(cv, 12.4, 0.6, 4)
+  say(cv, 13.0, 0.6, sprintf("Sample average = %d / %d = %s points", sum(population), N, pct(true_avg)), 14, bold = TRUE, hjust = 0)
+  add_arrow(cv, 21.8, 7.4, 23.6, 7.4)
+  report_head(cv, sprintf("%s \u00b1 0 points", pct(true_avg)), "(exactly the population average)")
+  X <- number_line(cv, 24.5, 8.0, 6.7)
+  star(cv, X(true_avg), 6.7)
+  say(cv, X(true_avg), 5.45, sprintf("sample average = population average (%s)", pct(true_avg)), 11, col = star_col)
+  badge(cv, 24.6, 4.3, 5); say(cv, 25.2, 4.3, "Uncertainty: \u00b1 0 points", 14, bold = TRUE, hjust = 0)
+  say(cv, 25.2, 3.6, "(nothing left unreviewed)", 11.5, col = soft, hjust = 0)
+  say(cv, 28.5, 2.4, "Exact, but not possible in practice: every one of", 12, col = soft)
+  say(cv, 28.5, 1.8, "about 100,000 question-answer pairs a month", 12, col = soft)
+  say(cv, 28.5, 1.2, "would have to be reviewed.", 12, col = soft)
+  save_figure(cv, "executive_summary_figure1.png")
+
+  # ---- Figure 2: in real life, only a sample is reviewed ----
+  cv <- new_canvas()
+  title_and_key(cv, sprintf("Figure 2. In real life: only a sample of %d question-answer pairs is reviewed", n_sample), 4)
+  jar(cv); jar_balls(cv, 0, 0, "grey_taken")
+  badge(cv, 1.0, 13.1, 1); say(cv, 1.6, 13.1, sprintf("Population: %d question-answer pairs", N), 14, bold = TRUE, hjust = 0)
+  say(cv, 5.4, 2.65, sprintf("%d left: never reviewed, scores unknown", N - n_sample), 12.5, col = soft)
+  badge(cv, 0.95, 1.75, 2); say(cv, 1.5, 1.75, "Population average = ?", 14, bold = TRUE, hjust = 0)
+  say(cv, 5.4, 1.0, "(unknown: only the sample is reviewed)", 11.5, col = soft, italic = TRUE)
+  add_arrow(cv, 10.0, 7.4, 13.6, 7.4)
+  say(cv, 11.8, 8.3, sprintf("Take out %d", n_sample), 12.5, bold = TRUE); say(cv, 11.8, 6.5, "at random", 12.5)
+  sample_balls(cv, 14.55, 8.95)
+  badge(cv, 13.95, 9.95, 3); say(cv, 14.55, 9.95, sprintf("Sample: %d question-answer pairs", n_sample), 14, bold = TRUE, hjust = 0)
+  counts_lines(cv, 17.4, 5.9, sample_counts)
+  say(cv, 17.4, 3.75, sprintf("%d points from %d question-answer pairs, out of %d possible", sum(sample), n_sample, 2 * n_sample),
+      11.5, col = soft)
+  badge(cv, 12.7, 2.95, 4)
+  say(cv, 13.3, 2.95, sprintf("Sample average = %d / %d = %s points", sum(sample), n_sample, pct(est)), 14, bold = TRUE, hjust = 0)
+  add_arrow(cv, 21.3, 7.4, 23.6, 7.4)
+  report_head(cv, sprintf("%s \u00b1 %s points", pct(est), pct(margin)),
+              sprintf("(likely between %s and %s)", pct(est - margin), pct(est + margin)))
+  X <- number_line(cv, 24.5, 8.0, 6.7)
+  estimate_bar(cv, X, 7.45)
+  for (v in c(0.25, 0.75, 1.25, 1.75)) say(cv, X(v), 5.45, "?", 13, bold = TRUE, col = star_col)
+  say(cv, X(1), 4.95, "population average: unknown, somewhere on this line", 11, col = star_col)
+  badge(cv, 24.6, 4.0, 5); say(cv, 25.2, 4.0, sprintf("Uncertainty: \u00b1 %s points", pct(margin)), 14, bold = TRUE, hjust = 0)
+  say(cv, 25.2, 3.3, "(half the width of the bar)", 11.5, col = soft, hjust = 0)
+  say(cv, 28.5, 2.2, "The population average is probably inside the bar:", 12, col = soft)
+  say(cv, 28.5, 1.6, "a range worked out this way contains it 95 times out of 100.", 12, col = soft)
+  save_figure(cv, "executive_summary_figure2.png")
+})
+
+
+# the same table as a real Word table (shaded cells, lines between all cells), written in
+# Word's own format (OpenXML). Pandoc passes it straight into the .docx; nothing extra is needed.
+word_table_xml <- function(tab) {
+  first_ok <- first_ok_of(tab)
+  esc <- function(t) gsub(">", "&gt;", gsub("<", "&lt;", gsub("&", "&amp;", t, fixed = TRUE), fixed = TRUE), fixed = TRUE)
+  # one paragraph; lines[1] at size sz, the other lines at size sz2 (sizes are in half-points)
+  para <- function(lines, bold = FALSE, sz = 18, sz2 = sz) {
+    runs <- vapply(seq_along(lines), function(k) {
+      s <- if (k == 1) sz else sz2
+      paste0(if (k > 1) "<w:r><w:br/></w:r>" else "",
+             "<w:r><w:rPr>", if (bold) "<w:b/>" else "", sprintf('<w:sz w:val="%d"/><w:szCs w:val="%d"/>', s, s),
+             '</w:rPr><w:t xml:space="preserve">', esc(lines[k]), "</w:t></w:r>")
+    }, "")
+    paste0('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>',
+           paste(runs, collapse = ""), "</w:p>")
+  }
+  cell <- function(w, fill, lines, bold = FALSE, sz = 18, sz2 = sz)
+    paste0(sprintf('<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:shd w:val="clear" w:color="auto" w:fill="%s"/>', w, fill),
+           '<w:vAlign w:val="center"/></w:tcPr>', para(lines, bold, sz, sz2), "</w:tc>")
+  w0 <- 2250; w <- 1500                              # column widths in twentieths of a point (fits the page)
+  line <- function(side) sprintf('<w:%s w:val="single" w:sz="6" w:space="0" w:color="808080"/>', side)
+  out <- paste0('<w:tbl><w:tblPr>', sprintf('<w:tblW w:w="%d" w:type="dxa"/>', w0 + length(margins) * w),
+                '<w:jc w:val="center"/><w:tblBorders>',
+                paste(sapply(c("top", "left", "bottom", "right", "insideH", "insideV"), line), collapse = ""),
+                '</w:tblBorders><w:tblLayout w:type="fixed"/>',
+                '<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="60" w:type="dxa"/>',
+                '<w:bottom w:w="50" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar></w:tblPr>',
+                '<w:tblGrid>', sprintf('<w:gridCol w:w="%d"/>', w0),
+                paste(rep(sprintf('<w:gridCol w:w="%d"/>', w), length(margins)), collapse = ""), '</w:tblGrid>')
+  # header row
+  hdr <- cell(w0, "FFFFFF", c("If 100,000 questions are", "asked in a month (the", "population) and a",
+                               "sample of\u2026"), TRUE, 16)
+  for (c in margins) hdr <- paste0(hdr, cell(w, "FFFFFF", c("\u2026the sample", "average is within",
+                                                           sprintf("\u00b1 %.2f points of the", c), "population average"), TRUE, 16))
+  out <- paste0(out, "<w:tr><w:trPr><w:tblHeader/></w:trPr>", hdr, "</w:tr>")
+  # one row per sample size
+  for (i in seq_along(n_rows)) {
+    row <- cell(w0, "FFFFFF", c(paste(format(n_rows[i], big.mark = ","), "question-answer"), "pairs reviewed"))
+    for (j in seq_along(margins)) {
+      p     <- tab[i, j]
+      first <- !is.na(first_ok[j]) && n_rows[i] == first_ok[j]
+      fill  <- if (first) "B9DFB9" else if (p >= target) "E3F2E3" else "FBE4E4"
+      value <- if (p > 0.999) ">99.9%" else sprintf("%.1f%%", 100 * p)
+      row <- paste0(row, cell(w, fill, c(value, "of the time"), first, 20, 16))
+    }
+    out <- paste0(out, "<w:tr><w:trPr><w:cantSplit/></w:trPr>", row, "</w:tr>")
+  }
+  paste0(out, "</w:tbl>")
+}
+
+# the title above Table 2
+word_table_title <- paste0(
+  "**Table 2. In a population of 100,000 question-answer pairs in a month (each answer scored 0, 1 or 2, where 2 is best ",
+  "and 0 is worst), how often is the sample average \u201cclose enough\u201d?** (\u00b1 values are points on the 0 to 2 ",
+  "rating scale, not percentage points.)")
+
+
+# #############################################################
+# 3. THE SUMMARY TEXT
+#    {{NAME}} marks are filled in from the table.
+# #############################################################
+template <- r"---(---
+title: "How many chatbot question-answer pairs should be reviewed each month?"
+subtitle: "Executive summary"
+author: "[Your name]"
+date: "{{DATE}}"
+output: word_document
+---
+
+\newpage
+
+**Contents**
+
+{{CONTENTS}}
+
+\newpage
+
+## 1. Key finding
+
+This work is about estimating the **average reliability of the population** (all of the chatbot's question-answer pairs in a given month) from a **sample** (the question-answer pairs that are actually reviewed in that month), by determining a **sample size** that is sufficient to do this reliably. The population covers all question-answer pairs on all topics together. (The same approach can later be extended to individual topics.)
+
+If 100,000 questions are asked in a month (a **population** of 100,000 question-answer pairs), a random **sample** of about **{{N10}} question-answer pairs reviewed in that month** is enough to estimate the **population average** (the average rating that would be obtained if every question-answer pair in the population for that month could be reviewed) to within **$\pm$ 0.10 points** (points on the 0 to 2 rating scale, not percentage points), 95 times out of 100. **Each question-answer pair in the sample only needs to be reviewed by one evaluator.**
+
+The calculation allows for the most variation in scores that a population could possibly have (the hardest situation in which to estimate the population average; see 3a). Whatever the question-answer pairs are like in a given month, the estimate will therefore be at least this precise, and usually more so.
+
+## 2. Background
+
+Patients ask the chatbot health questions, and the goal is to know how reliable its answers are overall. Each question and the chatbot's answer to it make up one **question-answer pair**. To measure reliability, a rating scale was created: evaluators read each question-answer pair and score the answer **2** (good), **1** (partly good) or **0** (poor). **Only the answer in each question-answer pair is rated:** the question gives the context needed to judge the answer, but is not scored itself. For example:
+
+- **Question:** "I have had a cough for a few days. Do I need to go to the hospital?"
+- **Chatbot's answer:** "No, you do not need to go to the hospital for a cough."
+- **Evaluator's score: 1 (partly good).** The answer is reassuring and right for most people, but it does not say when a cough does need urgent care (for example, trouble breathing or chest pain).
+
+Many thousands of questions are asked every month, far too many for evaluators to rate them all. Instead, evaluators review a smaller number of question-answer pairs picked at random, and their ratings are used to estimate what the rating would be for all of them. Five terms are used throughout this summary to describe this:
+
+1. **Population:** all the question-answer pairs in a month (assumed to be 100,000).
+2. **Population average:** the average rating that would be obtained if every question-answer pair in the population for that month could be reviewed. This is what the chatbot's reliability really is, but it is never actually seen, because the population is far too big to review in full.
+3. **Sample:** the question-answer pairs picked at random from the population and reviewed by evaluators in that month.
+4. **Sample average:** the average rating of the question-answer pairs in the sample. It is used as the estimate of the population average.
+5. **Uncertainty of the sample average:** the "plus or minus" around the sample average (in points on the 0 to 2 scale, not percentage points). It shows how far the sample average is likely to be from the population average: a range of sample average $\pm$ uncertainty contains the population average 95 times out of 100.
+
+To make the five terms concrete, it helps to use a small, made-up example. Imagine a population of just 138 question-answer pairs, drawn as balls in a jar and coloured by the score given to the answer: red for 0, yellow for 1 and green for 2 (grey means not reviewed, so the score is unknown). Two situations are shown, one after the other. Figure 1 shows the theoretical situation, where there are enough resources to review every question-answer pair, so every score is known.
+
+![](executive_summary_figure1.png){width=100%}
+
+In Figure 1, (1) the **population** is all 138 question-answer pairs, and every score is known. (2) The **population average** is therefore known: 1.17 points. (3) The **sample** is all 138 question-answer pairs, so the sample is the whole population. (4) The **sample average** is 161 points (39 scored 0, 37 scored 1 and 62 scored 2) from 138 question-answer pairs, or 1.17 points, exactly the population average. (5) The **uncertainty** is $\pm$ 0 points, because nothing is left unreviewed. This is exact, but it is not possible in practice: every one of about 100,000 question-answer pairs in a month would have to be reviewed.
+
+Instead, only a sample is reviewed, and the population average is estimated from it. Figure 2 shows a population of 138 question-answer pairs in this real-life situation, where 40 of them are picked at random and reviewed, and the other 98 are never reviewed.
+
+![](executive_summary_figure2.png){width=100%}
+
+In Figure 2, (1) the **population** is the 138 question-answer pairs, but only 40 of them are reviewed. (2) The **population average** is therefore unknown. (3) The **sample** is the 40 question-answer pairs taken out at random and reviewed: 13 scored 0, 13 scored 1 and 14 scored 2. (4) The **sample average** is 41 points from 40 question-answer pairs, or 1.02 points, and is used as the estimate of the population average. (5) The **uncertainty** is $\pm$ 0.22 points, so the result reported is 1.02 $\pm$ 0.22 points, that is, likely between 0.81 and 1.24. There is no way to check this against the population average, but a range worked out this way contains it 95 times out of 100. This summary works in exactly the same way, with a population of about 100,000 question-answer pairs a month and a sample of about {{N10}}, which gives a smaller uncertainty.
+
+Each month, the result is worked out from the sample with three simple formulas. Write $k_0$, $k_1$ and $k_2$ for the numbers of question-answer pairs in the sample that scored 0, 1 and 2, so that the sample size is $n = k_0 + k_1 + k_2$, and $N$ for the population size (100,000). Then:
+
+**1. The sample average** (the estimate of the population average):
+
+$$\bar{x} \;=\; \frac{(0 \times k_0) + (1 \times k_1) + (2 \times k_2)}{n}$$
+
+**2. The spread of the scores in the sample:**
+
+$$s^2 \;=\; \frac{\big[(0 \times k_0) + (1 \times k_1) + (4 \times k_2)\big] - n \times \bar{x}^2}{n - 1}$$
+
+**3. The uncertainty** (the "plus or minus", in points on the 0 to 2 scale, not percentage points):
+
+$$\text{Uncertainty} \;=\; 1.96 \times \sqrt{\frac{s^2}{n} \times \frac{N-n}{N-1}}$$
+
+The result reported for the month is $\bar{x} \pm \text{Uncertainty}$ points. For more information, including where these formulas come from, a worked example and how to do the same calculation in Excel, see Appendix 2.
+
+Rating is inherently subjective and evaluators may disagree; this is expected and allowed for.
+
+**The task is to determine the sample size (the number of question-answer pairs to review) needed each month to reliably estimate the population average for that month, while keeping the sample size (and so the evaluators' effort) as small as possible.**
+
+**All calculations assume a population of 100,000 question-answer pairs a month (100,000 questions asked).**
+
+## 3. Methodology
+
+{{METHOD}} Populations can differ a lot from month to month, for reasons largely outside the team's control: patients may ask more difficult or unusual questions, the mix of topics can shift (for example, during flu season or after a news story about a medication), new patients may phrase questions differently, and changes to the chatbot or the information it draws on can make its answers better or worse. As a result, a month's population can range from mostly poor to mostly good answers, and from very similar to very mixed scores. The calculation takes all of these possible populations into account and finds the smallest sample size that is enough for every one of them, so the result holds whatever the population average turns out to be in a given month. {{EXTRA}} **A detailed report has been prepared** with the full method, results and limitations.
+
+### 3a. Allowing for the maximum variation in scores
+
+How close the sample average is likely to be to the population average depends on two things: the sample size, and how much the scores in the population vary from one question-answer pair to another. If the scores varied very little (for example, if almost every question-answer pair scored 2), every random sample would look much like the population, and even a small sample would give a sample average very close to the population average. The more the scores vary, the more one random sample can differ from another, just because of which question-answer pairs happen to be picked, and the larger the sample needs to be to pin down the population average. How much the scores vary is a property of the month's population, which cannot be seen in advance, and it can change from month to month. Rather than guess it, the calculation uses the most variable population that is possible on a 0 to 2 scale: half the question-answer pairs scoring 0 and half scoring 2, where every score is as far from the average as it can be. All the numbers below, in Table 1 and in Table 2, are worked out for this worst case. Any real population will vary less, so in practice the sample average will be at least as close to the population average as the tables show, and usually closer{{WC_EXAMPLE}}. This is what makes the recommended sample size a safe choice: it is enough whatever the mix of scores turns out to be in a given month. Appendix 3 shows why this is the largest spread possible, and why more variation needs a bigger sample.
+
+### 3b. Sample size and precision
+
+If 100,000 questions are asked in a month (a population of 100,000 question-answer pairs), the middle column of Table 1 shows how close the sample average will be to the population average, at least 95 times out of 100 (each row is a dark green cell in Table 2, in the Results). Margins are in **points on the 0 to 2 scale, not percentage points**.
+
+**Table 1. The trade-off between effort and precision, in a population of 100,000 question-answer pairs in a month**
+
+| Population of 100,000 question-answer pairs: sample size | 95% of the time, the sample average is within | Interpretation |
+|:-------------------------:|:----------------------------------------:|:------------------------------|
+| {{N20}} pairs reviewed | $\pm$ 0.20 points of the population average | low effort, low precision |
+| {{N10}} pairs reviewed | $\pm$ 0.10 points of the population average | moderate effort, moderate precision |
+| {{N05}} pairs reviewed | $\pm$ 0.05 points of the population average | high effort, high precision |
+
+### 3c. Interpreting the 95% level
+
+Imagine that, in the same month, many different teams each picked their own random sample of {{N10}} question-answer pairs from the **same** population and worked out their sample average. They would not all get the same result: each team's sample average would be slightly different, just because of which question-answer pairs from the population happened to end up in its sample. The important point is that it is possible to work out in advance **how much** these sample averages differ from one another. {{HOW}} This is how it is known that about 95 out of 100 of these teams would get a sample average within $\pm$ 0.10 points of the population average, even though nobody knows what the population average is.
+
+In real life there is only one team, one population and one sample of {{N10}} question-answer pairs each month. So the 95% describes the method (picking a random sample of {{N10}} question-answer pairs from the month's population and using the sample average as the estimate of the population average), not any single month. It is not possible to tell whether a particular month's sample average is one of the 95 or one of the 5. What can be said is that, if the method is used month after month, about 95 out of every 100 monthly sample averages will be within $\pm$ 0.10 points of that month's population average, and the rare exceptions will usually be only slightly further away.
+
+## 4. Results
+
+Table 2, below, is the main result of this work. It answers one question: **if 100,000 questions are asked in a month (a population of 100,000 question-answer pairs), for a given sample size, how often will the sample average land close enough to the population average?** Each row is a sample size (100 to 2,000 question-answer pairs reviewed in a month; {{START_NOTE}}), each column is how close the sample average needs to be to the population average (within $\pm$ 0.05 to $\pm$ 0.25 points on the 0 to 2 rating scale, **not percentage points**), and each cell is how often the sample average would be that close. The aim is at least 95% of the time:
+
+- **Red:** below 95%, not enough.
+- **Light green:** 95% or more.
+- **Dark green:** the smallest sample size in Table 2 that reaches 95%.
+
+### 4a. Interpretation of Table 2
+
+Table 2 uses round sample sizes (such as 100, 250 and 500) rather than exact minimums (such as 383), because round numbers are easier to plan around and remember, and they build in a small safety margin. Each row is a sample size and each column is how close the sample average needs to be to the population average; the cell where they meet shows how often a random sample of that size would land that close. To use it, pick the column for the precision needed and read down to the first green cell: that is the smallest sample that gets there at least 95% of the time.
+
+### 4b. Recommended sample size
+
+A sample of {{N10}} question-answer pairs is a good balance between effort and precision: it is the first sample size to reach 95% for $\pm$ 0.10 points ({{P10}}), which is precise enough to spot a real change of a few tenths of a point from month to month. Getting to $\pm$ 0.05 points would take about four times as many reviews ({{N05}}), while {{N20}} reviews would only give $\pm$ 0.20 points.
+
+{{TABLE_BLOCK}}
+
+## 5. Assumptions
+
+- **A population of 100,000 question-answer pairs a month** (100,000 questions asked). All calculations use this population size.
+- **The sample is picked at random** from the month's whole population (all topics), so every question-answer pair in the population has the same chance of being in the sample.
+- **A standardized rating scale.** A clear, standardized scale needs to be developed, with written guidance on what counts as a 0, 1 or 2, so that evaluators score the question-answer pairs in the sample as consistently as possible.
+- **Scores of 0, 1 or 2.** The numbers are worked out for this scale only.
+- **Evaluator variability stays at similar levels from month to month.** Some variation in scoring is expected and is already allowed for by the method: variation within the same evaluator (for example, rating similar question-answer pairs differently just by chance) and variation between evaluators (for example, one being slightly stricter than another). This random variation simply adds to the spread of the scores, which the calculation already covers. What the method does not cover are systematic changes, such as the whole team becoming stricter or more lenient over time, or a change in who the evaluators are. These shift the sample average itself, so a change from one month to the next could reflect the evaluators rather than the chatbot.
+
+## 6. Limitations
+
+- **One overall population average across all topics.** Reliable averages for individual topics (for example, medications versus symptoms) need a different analysis and larger samples.
+- **The population average only.** Questions such as "what percentage of question-answer pairs in the population are rated poor?" or "do the evaluators agree?" need a different plan.
+- **How evaluators work is not taken into account.** For example, fatigue (scoring differently after many reviews in a row) or gradual changes in how strictly someone scores over time. Spreading the sample across evaluators and across the month, with breaks, helps limit these effects.
+- **A 3-point scale with scores of 0, 1 and 2.** The results apply to this scale only. A different scale (for example, 1 to 5) needs new calculations.
+- **A population of 100,000 question-answer pairs a month.** The numbers barely change for any population above about 10,000 question-answer pairs a month, but they must be recalculated if the monthly population is very different in size.
+
+## 7. Recommendations
+
+1. **Each month, review a random sample of about {{N10}} question-answer pairs** picked from that month's whole population (all of the month's question-answer pairs and topics).
+2. **Use one evaluator per question-answer pair in the sample.** Reviewing a new question-answer pair from the population adds more information than a second review of a question-answer pair already in the sample.
+3. **Report the sample average with its range,** for example "1.40 $\pm$ {{EXAMPLE_MARGIN}} points" (points on the 0 to 2 scale, not percentage points), as the estimate of the population average for that month.{{REC3_NOTE}}
+4. **Keep the evaluation team as similar as possible from month to month.** The same people will not always be available, so aim for evaluators with similar backgrounds (for example, similar clinical knowledge, training and work experience), so that months can be compared fairly.
+
+## 8. Conclusion
+
+The goal of this work was to find how many question-answer pairs need to be reviewed each month to reliably estimate the average reliability of the chatbot's answers, without asking evaluators to do more work than necessary. Because the population (all of the question-answer pairs in a month) is far too large to review in full, a random sample is reviewed instead, and the sample average is used to estimate the population average.
+
+Assuming a population of 100,000 question-answer pairs a month, a random sample of about {{N10}} question-answer pairs, each reviewed by one evaluator, is enough to estimate the population average to within $\pm$ 0.10 points (on the 0 to 2 rating scale, not percentage points) 95 times out of 100. This holds whatever the population average turns out to be, because the calculation is set up for the worst case. Smaller samples save effort but give a less precise estimate (about $\pm$ 0.20 points with {{N20}} reviews), while much larger samples add precision at a steep cost (about $\pm$ 0.05 points needs {{N05}} reviews).
+
+A sample of about {{N10}} question-answer pairs a month therefore offers a practical balance: precise enough to track the chatbot's overall reliability from month to month and to notice real changes, while keeping the evaluators' workload manageable. The result depends on the sample being picked at random from the whole month, a standardized rating scale, and a consistent evaluation team. Estimating reliability for individual topics, or measuring how much evaluators agree, would need further work.
+{{APPENDIX}})---"
+
+appendix_template <- r"---(
+\newpage
+
+## Appendix 1: the formula behind Table 2, and how to use it
+
+Each percentage in Table 2 is worked out with this formula. It gives a **probability**, a number between 0 and 1; **multiply it by 100% to get the percentage** shown in Table 2 (for example, 0.975 $\times$ 100% = 97.5%, not 0.975%).
+
+$$P(n, N, c) \;=\; 2\,\Phi\!\left(\frac{c}{\sigma}\,\sqrt{\frac{n\,(N-1)}{N-n}}\right) - 1$$
+
+- $P(n, N, c)$ = the **probability** that the sample average of a random **sample** of $n$ question-answer pairs is within $\pm\,c$ points of the population average of a **population** of $N$ question-answer pairs.
+- $N$ = **population** size: the number of question-answer pairs in the month (100,000).
+- $n$ = **sample** size: the number of question-answer pairs reviewed in the month.
+- $c$ = how close the sample average needs to be to the population average, in **points on the 0 to 2 rating scale, not percentage points** (for example, $c$ = 0.10).
+- $\sigma$ (sigma) = how spread out the scores are in the population. Table 2 uses $\sigma = 1$, the largest spread possible on a 0 to 2 scale, which is the worst case (Appendix 3 shows why, and how $\sigma$ changes the result).
+- $\Phi$ = the area under the bell curve up to the number in brackets: `NORM.S.DIST(x, TRUE)` in Excel, `pnorm(x)` in R, or a z table.
+
+The formula is a close approximation for samples of 100 question-answer pairs or more ($n \geq 100$), which is why Table 2 starts at 100. A full step-by-step derivation can be presented later if of interest.
+
+**To try it in Excel,** type these into four cells (Table 3). Cell A4 gives the probability {{A5_DEC}}, which is {{A5}} (multiply by 100%, or format the cell as a percentage); change A1 to A3 to try other combinations.
+
+**Table 3. Calculating $P(n, N, c)$ in Excel**
+
+| Cell | Type this | What it is |
+|:----:|:------------------------------------------------|:----------------------|
+| A1 | `100000` | population size, $N$ |
+| A2 | `{{A_N_PLAIN}}` | sample size, $n$ |
+| A3 | `0.10` | how close, $c$ (in points, not %) |
+| A4 | `=2*NORM.S.DIST(A3*SQRT(A2*(A1-1)/(A1-A2)),TRUE)-1` | the final answer, $P(n, N, c)$ with $\sigma = 1$, as a probability between 0 and 1 |
+
+**Worked example** (population $N$ = 100,000, sample $n$ = {{A_N}}, $c$ = 0.10 points, $\sigma$ = 1):
+
+**Step 1.** Work out the part inside the square root, first in symbols, then with the numbers:
+
+$$\frac{n\,(N-1)}{N-n} \;=\; \frac{ {{A_N_PLAIN}} \times (100000-1)}{100000-{{A_N_PLAIN}}} \;=\; {{A1}}$$
+
+**Step 2.** Take the square root:
+
+$$\sqrt{\frac{n\,(N-1)}{N-n}} \;=\; \sqrt{ {{A1}} } \;=\; {{A2}}$$
+
+**Step 3.** Multiply by $c / \sigma$ = 0.10 / 1 = 0.10:
+
+$$\frac{c}{\sigma}\,\sqrt{\frac{n\,(N-1)}{N-n}} \;=\; 0.10 \times {{A2}} \;=\; {{A3}}$$
+
+**Step 4.** Find $\Phi$ of this number, the area under the bell curve up to {{A3}}. This comes from Excel, `=NORM.S.DIST({{A3}},TRUE)` (or from a z table):
+
+$$\Phi({{A3}}) \;=\; {{A4}}$$
+
+**Step 5.** Multiply by 2:
+
+$$2\,\Phi({{A3}}) \;=\; 2 \times {{A4}} \;=\; {{A4X2}}$$
+
+**Step 6.** Subtract 1:
+
+$$P({{A_N_PLAIN}},\ 100000,\ 0.10) \;=\; 2\,\Phi({{A3}}) - 1 \;=\; {{A4X2}} - 1 \;=\; {{A5_DEC}}$$
+
+**Step 7.** This is a probability. Multiply by 100% to get the percentage:
+
+$${{A5_DEC}} \times 100\% \;=\; {{A5_TEX}}$$
+
+So a random sample of {{A_N}} question-answer pairs from a population of 100,000 lands within $\pm$ 0.10 points of the population average about {{A5}} of the time.
+)---"
+
+appendix_sigma_template <- r"---(
+\newpage
+
+## Appendix 3: the most variation possible (the worst case), and how the formula behaves
+
+**How spread out can the scores be?** For a whole population of $N$ question-answer pairs, the population average $\mu$ and the spread $\sigma^2$ are worked out like the sample average and spread in Appendix 2, using the counts $k_0$, $k_1$ and $k_2$ of question-answer pairs in the population that scored 0, 1 and 2. The only difference is that the spread of a whole population is divided by $N$ rather than $N - 1$:
+
+$$\mu \;=\; \frac{(0 \times k_0) + (1 \times k_1) + (2 \times k_2)}{N} \qquad\qquad \sigma^2 \;=\; \frac{(0 \times k_0) + (1 \times k_1) + (4 \times k_2)}{N} - \mu^2$$
+
+For example, for the population 0, 0, 2, 2 ($k_0 = 2$, $k_1 = 0$, $k_2 = 2$): $\mu = \big[(0 \times 2) + (1 \times 0) + (2 \times 2)\big] / 4 = 1$ and $\sigma^2 = \big[(0 \times 2) + (1 \times 0) + (4 \times 2)\big] / 4 - 1^2 = 2 - 1 = 1$.
+
+To see how big $\sigma$ can get, Tables 5 to 7 work it out with these two formulas for **every possible mix of scores** in three small populations, of 2, 4 and 6 question-answer pairs. Each mix is written as the scores in the population and as the counts ($k_0$, $k_1$, $k_2$); the biggest spread is in bold. (Values are rounded to 2 decimals.)
+
+**Table 5. Every possible mix of scores in a population of 2 question-answer pairs**
+
+{{ENUM_2}}
+
+**Table 6. Every possible mix of scores in a population of 4 question-answer pairs**
+
+{{ENUM_4}}
+
+**Table 7. Every possible mix of scores in a population of 6 question-answer pairs**
+
+{{ENUM_6}}
+
+**Table 8. Smallest and largest spread in populations of 2, 4 and 6 question-answer pairs**
+
+{{MINMAX}}
+
+In every population the smallest spread is $\sigma = 0$ (every question-answer pair has the same score) and the largest is $\sigma = 1$, from half 0s and half 2s, where every score is exactly 1 point from the average of 1. No mix does better, however large the population, so for a population of 100,000 question-answer pairs the worst case is $\sigma = 1$.
+
+**Why more variation is harder.** If every question-answer pair in a population had the same score (no variation, $\sigma = 0$), any sample, however small, would give exactly the population average. Now take the most variable population, half 0s and half 2s, with a population average of 1. A random sample of 4 question-answer pairs from it could, just by chance, be 0, 0, 0, 2, giving a sample average of 0.5, a long way from 1. The more the scores vary, the more one random sample can differ from another, so the sample needs to be larger before its sample average is reliably close to the population average. The formula shows the same thing: $\sigma$ appears on the bottom of the fraction inside $\Phi$, so a larger $\sigma$ gives a smaller chance of being close.
+
+**How $\sigma$ changes the result.** Table 9 puts different values of $\sigma$ into the formula from Appendix 1, for a population of $N$ = 100,000 and $c$ = 0.10 points. Each row works through the formula one step at a time: start from $(n, N, c)$ and $\sigma$; divide $c$ by $\sigma$; work out the square root $\sqrt{n(N-1)/(N-n)}$ (10.00 for $n$ = 100 and 22.42 for $n$ = 500); multiply the two to get the number inside $\Phi$, called $w$ here; look $w$ up in the standard normal distribution to get $\Phi(w)$ (`NORM.S.DIST(w, TRUE)` in Excel); and finally work out $P = 2 \times \Phi(w) - 1$. A very small spread, $\sigma$ = 0.01, stands in for no spread at all.
+
+**Table 9. How $\sigma$ changes $P(n, N, c)$, for $N$ = 100,000 and $c$ = 0.10 points**
+
+{{BEHAVIOUR}}
+
+The larger $\sigma$ is, the smaller $w$, the smaller $\Phi(w)$, and so the smaller $P(n, N, c)$. With almost no spread ($\sigma$ = 0.01), $w$ is huge and $P$ is practically 1 (100%): every sample gives almost exactly the population average. The worst case, $\sigma = 1$, gives the lowest $P$ for every sample size, so a sample size that reaches 95% with $\sigma = 1$ reaches at least 95% for every possible population. This is why Table 2 uses $\sigma = 1$.
+)---"
+
+appendix2_template <- r"---(
+\newpage
+
+## Appendix 2: calculating the sample average and its uncertainty each month
+
+Each month, once the evaluators have scored the question-answer pairs in the sample, three formulas give the result to report: the **sample average** (the estimate of the population average), the **spread of the scores**, and the **uncertainty** (the "plus or minus", in points on the 0 to 2 scale, not percentage points).
+
+**The symbols.** The sample has $n$ question-answer pairs, and their scores (0, 1 or 2) are written $x_1, x_2, \ldots, x_n$. The symbol $\sum$ is a short way of writing "add them all up". For example, for a sample of 3 question-answer pairs:
+
+$$\sum_{i=1}^{3} x_i \;=\; x_1 + x_2 + x_3$$
+
+So if the three scores are 0, 2 and 2, then $\sum x_i = 0 + 2 + 2 = 4$. Because every score is 0, 1 or 2, it is easiest to work with the counts: $k_0$, $k_1$ and $k_2$ are the numbers of question-answer pairs in the sample that scored 0, 1 and 2, so $n = k_0 + k_1 + k_2$. In the example, $k_0 = 1$, $k_1 = 0$ and $k_2 = 2$.
+
+**Adding up the scores using the counts.** Adding up the scores is the same as adding up each score times how many times it appears:
+
+$$\sum_{i=1}^{n} x_i \;=\; (0 \times k_0) + (1 \times k_1) + (2 \times k_2)$$
+
+In the example: $(0 \times 1) + (1 \times 0) + (2 \times 2) = 4$, the same as $0 + 2 + 2$. In the same way, adding up the **squared** scores ($0^2 = 0$, $1^2 = 1$, $2^2 = 4$) gives:
+
+$$\sum_{i=1}^{n} x_i^2 \;=\; (0 \times k_0) + (1 \times k_1) + (4 \times k_2)$$
+
+In the example: $0^2 + 2^2 + 2^2 = 0 + 4 + 4 = 8$, and $(0 \times 1) + (1 \times 0) + (4 \times 2) = 8$.
+
+**Formula 1: the sample average.** Add up the scores and divide by $n$:
+
+$$\bar{x} \;=\; \frac{\sum x_i}{n} \;=\; \frac{(0 \times k_0) + (1 \times k_1) + (2 \times k_2)}{n}$$
+
+In the example: $\bar{x} = 4 / 3 = 1.33$.
+
+**Formula 2: the spread of the scores.** The spread is based on how far each score is from the sample average: square each distance, add them up, and divide by $n - 1$:
+
+$$s^2 \;=\; \frac{\sum (x_i - \bar{x})^2}{n - 1}$$
+
+Adding up the squared distances can be done in one go using the counts. Expanding each square, $(x_i - \bar{x})^2 = x_i^2 - 2\,\bar{x}\,x_i + \bar{x}^2$, and adding up over all $n$ question-answer pairs:
+
+$$\sum (x_i - \bar{x})^2 \;=\; \sum x_i^2 \;-\; 2\,\bar{x} \sum x_i \;+\; n\,\bar{x}^2 \;=\; \sum x_i^2 \;-\; 2\,\bar{x} \times n\,\bar{x} \;+\; n\,\bar{x}^2 \;=\; \sum x_i^2 \;-\; n\,\bar{x}^2$$
+
+(using $\sum x_i = n\,\bar{x}$ from Formula 1). Putting in the counts for $\sum x_i^2$:
+
+$$s^2 \;=\; \frac{\big[(0 \times k_0) + (1 \times k_1) + (4 \times k_2)\big] - n \times \bar{x}^2}{n - 1}$$
+
+In the example: the long way, $\big[(0 - 1.33)^2 + (2 - 1.33)^2 + (2 - 1.33)^2\big] / 2 = (1.78 + 0.44 + 0.44) / 2 = 1.33$; with the counts, $\big[8 - 3 \times (4/3)^2\big] / 2 = (8 - 5.33) / 2 = 1.33$. Both give the same answer. ($s$, the square root of $s^2$, is the sample's estimate of the population spread $\sigma$ used in Appendices 1 and 3.)
+
+**Formula 3: the uncertainty.** The 1.96 makes the range contain the population average 95 times out of 100. The part $\frac{N-n}{N-1}$ allows for each question-answer pair being picked only once; with a population of $N$ = 100,000 it is almost exactly 1.
+
+$$\text{Uncertainty} \;=\; 1.96 \times \sqrt{\frac{s^2}{n} \times \frac{N-n}{N-1}}$$
+
+The result to report is $\bar{x} \pm \text{Uncertainty}$ points.
+
+**Worked example.** Suppose that in a month with a population of $N$ = 100,000 question-answer pairs, the evaluators score a random sample of $n$ = {{E_N}}: {{E_K0}} scored 0, {{E_K1}} scored 1 and {{E_K2}} scored 2.
+
+**Step 1.** The sample average:
+
+$$\bar{x} \;=\; \frac{(0 \times k_0) + (1 \times k_1) + (2 \times k_2)}{n} \;=\; \frac{(0 \times {{E_K0}}) + (1 \times {{E_K1}}) + (2 \times {{E_K2}}) }{ {{E_N}} } \;=\; \frac{ {{E_SUM}} }{ {{E_N}} } \;=\; {{E_MEAN}}$$
+
+**Step 2.** The spread of the scores:
+
+$$s^2 \;=\; \frac{\big[(0 \times k_0) + (1 \times k_1) + (4 \times k_2)\big] - n \times \bar{x}^2}{n - 1} \;=\; \frac{\big[(0 \times {{E_K0}}) + (1 \times {{E_K1}}) + (4 \times {{E_K2}})\big] - {{E_N}} \times {{E_MEAN2}}^2 }{ {{E_N}} - 1 }$$
+
+$$s^2 \;=\; \frac{ {{E_SQ}} - {{E_NX2}} }{ {{E_NM1}} } \;=\; \frac{ {{E_SS}} }{ {{E_NM1}} } \;=\; {{E_VAR}}$$
+
+**Step 3.** The uncertainty:
+
+$$\text{Uncertainty} \;=\; 1.96 \times \sqrt{\frac{ {{E_VAR}} }{ {{E_N}} } \times \frac{100000 - {{E_N}}}{100000 - 1}} \;=\; 1.96 \times {{E_SE}} \;=\; {{E_UNC}}$$
+
+**Result:** {{E_MEAN2}} $\pm$ {{E_UNC2}} points (on the 0 to 2 scale, not percentage points). The population average for the month is likely between {{E_LO}} and {{E_HI}} points.
+
+This uncertainty ($\pm$ {{E_UNC2}}) is smaller than the $\pm$ 0.10 points used to choose the sample size. That is expected: the sample size was chosen for the worst case, $\sigma = 1$ (Appendix 3), while the scores in this example are less spread out ($s = \sqrt{ {{E_VAR}} } = {{E_S}}$, below 1).
+
+**In Excel,** with the sample's scores (0, 1 or 2) in cells A1 to A{{E_N}}, use the formulas in Table 4.
+
+**Table 4. Calculating the sample average and its uncertainty in Excel**
+
+| What | Type this |
+|:-----|:----------------------------------------------|
+| Sample average, $\bar{x}$ | `=AVERAGE(A1:A{{E_N}})` |
+| Spread of the scores, $s^2$ | `=VAR.S(A1:A{{E_N}})` |
+| Uncertainty | `=1.96*SQRT(VAR.S(A1:A{{E_N}})/COUNT(A1:A{{E_N}})*(100000-COUNT(A1:A{{E_N}}))/(100000-1))` |
+)---"
+
+# replaces each {{NAME}} mark with its value, exactly as written (backslashes in the
+# maths are kept as they are)
+fill_in <- function(text, values, check = TRUE) {
+  for (k in names(values)) {
+    key <- paste0("{{", k, "}}"); value <- as.character(values[[k]])
+    repeat {
+      pos <- regexpr(key, text, fixed = TRUE)
+      if (pos < 0) break
+      text <- paste0(substr(text, 1, pos - 1), value, substr(text, pos + nchar(key), nchar(text)))
+    }
+  }
+  if (check && grepl("{{", text, fixed = TRUE)) stop("A {{...}} mark was not filled in.")
+  text
+}
+n_text <- function(n) if (is.na(n)) "more than 2,000" else format(n, big.mark = ",", trim = TRUE)
+
+# Word: a style file with lines between all table rows and columns, and plain black headings.
+# It starts from pandoc's own default style file and changes only those styles.
+make_word_style <- function(out = file.path(tempdir(), "table_style.docx")) {
+  rmarkdown::find_pandoc()
+  pandoc <- tryCatch(rmarkdown::pandoc_exec(), error = function(e) Sys.which("pandoc"))
+  tmp <- tempfile("ref"); dir.create(tmp)
+  ref <- file.path(tmp, "ref.docx")
+  system2(pandoc, c("-o", shQuote(ref), "--print-default-data-file", "reference.docx"))
+  unzip(ref, exdir = file.path(tmp, "x"))
+  f  <- file.path(tmp, "x", "word", "styles.xml")
+  st <- rawToChar(readBin(f, "raw", file.size(f)))
+  line <- function(side) sprintf('<w:%s w:val="single" w:sz="6" w:space="0" w:color="808080"/>', side)
+  borders <- paste0("<w:tblBorders>", paste(sapply(c("top", "left", "bottom", "right", "insideH", "insideV"), line),
+                                            collapse = ""), "</w:tblBorders>")
+  margins_xml <- paste0('<w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="60" w:type="dxa"/>',
+                        '<w:bottom w:w="40" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>')
+  st2 <- sub('(?s)(w:styleId="Table">.*?)<w:tblCellMar>.*?</w:tblCellMar>',
+             paste0("\\1", borders, margins_xml), st, perl = TRUE)
+  if (identical(st2, st)) stop("table style not found")
+  m <- gregexpr('(?s)<w:style [^>]*w:styleId="(Heading[0-9]|Title|Subtitle)">.*?</w:style>', st2, perl = TRUE)
+  regmatches(st2, m) <- list(gsub(' w:theme(Color|Shade|Tint)="[^"]*"', "",
+                                  gsub('w:color w:val="[0-9A-Fa-f]{6}"', 'w:color w:val="000000"', regmatches(st2, m)[[1]])))
+  writeBin(charToRaw(st2), f)
+  zip::zip(normalizePath(out, mustWork = FALSE),
+           files = list.files(file.path(tmp, "x"), recursive = TRUE, all.files = TRUE), root = file.path(tmp, "x"))
+  out
+}
+word_style <- tryCatch(make_word_style(), error = function(e) {
+  message("Could not make the Word style (", conditionMessage(e), "); tables will use Word's plain style.")
+  NULL
+})
+
+
+# #############################################################
+# 4. WRITE AND RENDER
+# #############################################################
+ok <- first_ok_of(tab)
+n_at <- function(c) ok[match(round(c, 2), round(margins, 2))]
+n10  <- n_at(0.10)
+p10  <- if (is.na(n10)) "" else sprintf("%.1f%%", 100 * tab[match(n10, n_rows), match(0.10, margins)])
+# the "plus or minus" to report with n10 question-answer pairs (hardest case, 95%)
+ex_margin <- if (is.na(n10)) "0.10" else
+  sprintf("%.2f", qnorm(0.975) / sqrt(n10) * sqrt((N - n10) / (N - 1)))
+
+# the worked example of Formulas 1 to 3 (Appendix 2), from example_counts
+k  <- example_counts; en <- sum(k)
+xb <- sum(k * 0:2) / en                              # sample average
+g  <- (0:2 - xb)^2                                   # squared gap for a score of 0, 1 and 2
+ss <- sum(k * g); v <- ss / (en - 1)                 # spread of the scores
+se <- sqrt(v / en * (N - en) / (N - 1)); unc <- 1.96 * se
+
+# the appendix: the formula, with a worked example for the recommended sample size
+appendix <- ""
+if (include_appendix) {
+  an <- if (is.na(n10)) 500 else n10
+  s1 <- an * (N - 1) / (N - an); s2 <- sqrt(s1); s3 <- 0.10 * s2; s4 <- pnorm(s3)
+  # Appendix 3: every possible mix of scores in small populations, worked out by hand
+  num <- function(x) sub("\\.?0+$", "", sprintf("%.3f", x))         # 1.000 -> 1, 0.500 -> 0.5
+  mixes_of <- function(m) {
+    g <- expand.grid(k0 = 0:m, k1 = 0:m); g <- g[g$k0 + g$k1 <= m, ]; g$k2 <- m - g$k0 - g$k1
+    g$mu  <- (g$k1 + 2 * g$k2) / m
+    g$var <- (g$k0 * (0 - g$mu)^2 + g$k1 * (1 - g$mu)^2 + g$k2 * (2 - g$mu)^2) / m
+    g[order(g$var, g$mu), ]
+  }
+  enum_table <- function(m) {
+    g <- mixes_of(m); top <- abs(g$var - max(g$var)) < 1e-9
+    rows <- sapply(seq_len(nrow(g)), function(r) {
+      k <- c(g$k0[r], g$k1[r], g$k2[r]); mu <- g$mu[r]
+      scores  <- paste(rep(0:2, k), collapse = ", ")
+      mu_txt  <- sprintf("[(0\u00d7%d) + (1\u00d7%d) + (2\u00d7%d)] \u00f7 %d = %.2f", k[1], k[2], k[3], m, mu)
+      var_txt <- sprintf("[(0\u00d7%d) + (1\u00d7%d) + (4\u00d7%d)] \u00f7 %d \u2212 %.2f\u00b2 = %.2f", k[1], k[2], k[3], m, mu, g$var[r])
+      b <- if (top[r]) "**" else ""
+      sprintf("| %s%s%s | %d, %d, %d | %s | %s | %s%.2f%s |", b, scores, b, k[1], k[2], k[3], mu_txt, var_txt, b, sqrt(g$var[r]), b)
+    })
+    paste0("| Scores | $k_0$, $k_1$, $k_2$ | $\\mu$ | $\\sigma^2$ | $\\sigma$ |\n",
+           "|:-----------|:------:|:--------------------|:--------------------------|:-----:|\n",
+           paste(rows, collapse = "\n"))
+  }
+  minmax <- paste0("| Population size | Possible mixes | Smallest $\\sigma$ | Largest $\\sigma$ (from) |\n",
+                   "|:------:|:------:|:------:|:---------------------|\n",
+    paste(sapply(c(2, 4, 6), function(m) {
+      g <- mixes_of(m); t <- g[which.max(g$var), ]
+      sprintf("| %d | %d | %.2f | %.2f (%s) |", m, nrow(g), sqrt(min(g$var)), sqrt(max(g$var)),
+              paste(rep(0:2, c(t$k0, t$k1, t$k2)), collapse = ", "))
+    }), collapse = "\n"))
+
+  # Appendix 3: how sigma changes P(n, N, c), for N = 100,000 and c = 0.10
+  beh_row <- function(n, s) {
+    root <- sqrt(n * (N - 1) / (N - n))                                     # the square root part
+    w <- 0.10 / s * root; P <- 2 * pnorm(w) - 1
+    sprintf("| (%d, %s, 0.10) | %s | 0.10 \u00f7 %s = %s | %.2f | %s \u00d7 %.2f = %.2f | \u03a6(%.2f) = %.4f | 2 \u00d7 %.4f \u2212 1 = %.3f (%s) |",
+            n, format(N, big.mark = ","), num(s), num(s), num(0.10 / s), root, num(0.10 / s), root, w,
+            w, pnorm(w), pnorm(w), P, if (P > 0.999) ">99.9%" else sprintf("%.1f%%", 100 * P))
+  }
+  behaviour <- paste0(
+    "| (n, N, c) | \u03c3 | c \u00f7 \u03c3 | \u221a(n(N \u2212 1) \u00f7 (N \u2212 n)) | w = (c \u00f7 \u03c3) \u00d7 \u221a | \u03a6(w) | P = 2 \u00d7 \u03a6(w) \u2212 1 |\n",
+    "|:--------------:|:----:|:-----------:|:-------------:|:-----------------:|:-------------:|:-----------------:|\n",
+    paste(c(sapply(c(0.01, 0.5, 1), function(s) beh_row(100, s)), sapply(c(0.01, 0.5, 1), function(s) beh_row(500, s))),
+          collapse = "\n"))
+
+  appendix <- fill_in(appendix_template, list(
+    A_N = n_text(an), A_N_PLAIN = an, A_NN = format(N - an, big.mark = ","),
+    A5_DEC = sprintf("%.3f", 2 * s4 - 1), A4X2 = sprintf("%.4f", 2 * s4), A5_TEX = sprintf("%.1f\\%%", 100 * (2 * s4 - 1)),
+    A1 = sprintf("%.2f", s1), A2 = sprintf("%.2f", s2), A3 = sprintf("%.2f", s3),
+    A4 = sprintf("%.4f", s4), A5 = sprintf("%.1f%%", 100 * (2 * s4 - 1))))
+  appendix_a3 <- fill_in(appendix_sigma_template, list(
+    ENUM_2 = enum_table(2), ENUM_4 = enum_table(4), ENUM_6 = enum_table(6), MINMAX = minmax, BEHAVIOUR = behaviour))
+
+  # Appendix 2: the worked example of Formulas 1 to 3 (worked out above)
+  appendix <- paste0(appendix, fill_in(appendix2_template, list(
+    E_N = en, E_NM1 = en - 1, E_K0 = k[1], E_K1 = k[2], E_K2 = k[3], E_SUM = sum(k * 0:2),
+    E_MEAN = sprintf("%.3f", xb), E_MEAN2 = sprintf("%.2f", xb),
+    E_G0 = sprintf("%.4f", g[1]), E_G1 = sprintf("%.4f", g[2]), E_G2 = sprintf("%.4f", g[3]),
+    E_SQ = k[2] + 4 * k[3], E_NX2 = sprintf("%.2f", en * xb^2),
+    E_SS = sprintf("%.2f", ss), E_VAR = sprintf("%.4f", v), E_S = sprintf("%.2f", sqrt(v)), E_SE = sprintf("%.4f", se),
+    E_UNC = sprintf("%.4f", unc), E_UNC2 = sprintf("%.2f", unc),
+    E_LO = sprintf("%.2f", xb - unc), E_HI = sprintf("%.2f", xb + unc))))
+  appendix <- paste0(appendix, appendix_a3)   # Appendix 3 comes after Appendix 2
+}
+
+word_block <- paste0(word_table_title, "\n\n```{=openxml}\n", word_table_xml(tab), "\n```")   # Table 2, as a real Word table
+
+rmd <- fill_in(template, list(
+  APPENDIX = appendix, DATE = format(Sys.Date(), "%B %Y"),
+  CONTENTS = {
+    # one line per section: name, a row of dots, and the page number at the right margin
+    keep <- if (include_appendix) names(contents_pages) else grep("^Appendix", names(contents_pages), invert = TRUE, value = TRUE)
+    indent <- ifelse(grepl("^[0-9]+[a-z]\\.", keep), 400, 0)   # 3a, 3b, ... are indented under their section
+    lines <- sprintf(paste0('<w:p><w:pPr><w:tabs><w:tab w:val="right" w:leader="dot" w:pos="9350"/></w:tabs>',
+                            '<w:spacing w:before="0" w:after="80"/><w:ind w:left="%d"/></w:pPr>',
+                            '<w:r><w:t xml:space="preserve">%s</w:t></w:r>',
+                            '<w:r><w:tab/><w:t>%d</w:t></w:r></w:p>'), indent, keep, contents_pages[keep])
+    paste0("```{=openxml}\n", paste(lines, collapse = ""), "\n```")
+  },
+  WC_EXAMPLE = if (include_appendix) sprintf(paste0(" (for example, in the worked example in Appendix 2, a sample of %d ",
+                 "question-answer pairs gives a range of \u00b1 %.2f points rather than \u00b1 0.10)"), en, unc) else "",
+  REC3_NOTE = if (include_appendix) paste(" Appendix 2 shows the formulas for calculating the sample average and",
+                                          "its uncertainty, with a worked example and how to do it in Excel.") else "",
+  METHOD = paste("A standard statistical formula for random samples from a population of fixed size was used.",
+                 "It gives how close the sample average of a random sample is likely to be to the population",
+                 "average, for any sample size."), a classic reference on survey sampling:",
+                 "the formulas for a random sample taken from a population of fixed size (Chapter 2) and the",
+                 "steps for choosing a sample size that gives a required precision (Chapter 4). The resulting",
+                 "formula gives how close the sample average of a random sample is likely to be to the",
+                 "population average, for any sample size."),
+  EXTRA  = paste("The formula works well for samples of 100 question-answer pairs or more, which is why",
+                 "Table 2 starts at 100.",
+                 if (include_appendix) "The formula is shown in Appendix 1; a full derivation can be presented later if of interest."
+                 else "The formula, and a full derivation of it, can be presented later if of interest."),
+  HOW    = paste("That depends on the sample size and on how spread out the scores are, not on the population",
+                 "average itself, and the formula works it out directly."),
+  START_NOTE = "Table 2 starts at 100 because the formula works well for samples of 100 or more",
+  N20 = n_text(n_at(0.20)), N10 = n_text(n10), N05 = n_text(n_at(0.05)),
+  P10 = p10, EXAMPLE_MARGIN = ex_margin), check = FALSE)   # {{TABLE_BLOCK}} is filled in below
+
+# write the file as UTF-8 so that symbols such as \u00b1 come out right on every computer
+write_utf8 <- function(text, file) writeLines(enc2utf8(text), file, useBytes = TRUE)
+
+# Word: Table 2 goes in as a real, shaded Word table
+write_utf8(fill_in(rmd, list(TABLE_BLOCK = word_block)), "executive_summary.Rmd")
+word_opts <- if (is.null(word_style)) list() else list(reference_docx = word_style)
+rmarkdown::render("executive_summary.Rmd", output_format = "word_document", output_options = word_opts, envir = new.env())
+
+
+message("Done. Files are in: ", getwd())
