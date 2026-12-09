@@ -1,0 +1,159 @@
+# #############################################################
+# APPENDIX 5 (standalone): the sample size needed for a chosen probability
+#
+# Copy, paste and run. It saves two files in the working directory (getwd()):
+#   appendix5.Rmd    (the text, for reference)
+#   appendix5.docx   (the Word document)
+# Needs the packages rmarkdown and zip (installed below if missing).
+# #############################################################
+
+for (p in c("rmarkdown", "zip")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+
+# ---- inputs ----
+N       <- 100000                             # question-answer pairs in a month
+c_main  <- 0.10                               # how close (points on the 0 to 2 scale)
+sigma   <- 1                                  # spread of the scores: always 1, the worst case
+P_main  <- 0.95                               # probability wanted in the worked example
+P_list  <- c(0.90, 0.95, 0.975, 0.99)         # rows of Table 6
+c_list  <- c(0.05, 0.10, 0.15, 0.20, 0.25)    # columns of Table 6
+
+# ---- the two formulas ----
+z_of <- function(P) qnorm((1 + P) / 2)                                       # P -> z
+n_of <- function(P, c, N, s = 1) { z <- z_of(P); z^2 * s^2 * N / (c^2 * (N - 1) + z^2 * s^2) }   # exact n
+P_of <- function(n, c, N, s = 1) 2 * pnorm(c / s * sqrt(n * (N - 1) / (N - n))) - 1              # n -> P
+
+# ---- worked example ----
+z     <- z_of(P_main)
+zr    <- round(z, 2)                      # z as shown in the text (1.96), so every shown step adds up
+top   <- zr^2 * sigma^2 * N
+bot1  <- c_main^2 * (N - 1)
+bot2  <- zr^2 * sigma^2
+n_ex  <- top / (bot1 + bot2)
+n_up  <- ceiling(n_ex)
+P_up  <- P_of(n_up, c_main, N, sigma)
+P_dn  <- P_of(n_up - 1, c_main, N, sigma)
+n975  <- ceiling(n_of(0.975, c_main, N, sigma))
+
+big  <- function(x) format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
+pct  <- function(x, d = 2) sprintf(paste0("%.", d, "f%%"), 100 * x)
+
+# ---- Table 6: smallest sample size for each probability and each value of c ----
+tab6 <- paste0("| Probability wanted | $z$ | ",
+               paste(sprintf("$\\pm$ %.2f points", c_list), collapse = " | "), " |\n",
+               "|:--|:--:|", paste(rep(":--:", length(c_list)), collapse = "|"), "|\n")
+for (P in P_list) {
+  ns <- sapply(c_list, function(cc) big(ceiling(n_of(P, cc, N, sigma))))
+  ns <- ifelse(P == P_main & c_list == c_main, paste0("**", ns, "**"), ns)
+  tab6 <- paste0(tab6, "| ", gsub("\\.0%", "%", pct(P, 1)), " | ", sprintf("%.3f", z_of(P)), " | ",
+                 paste(ns, collapse = " | "), " |\n")
+}
+
+# ---- the text ----
+template <- r"---(---
+title: "Appendix 5: the sample size needed for a chosen probability"
+output: word_document
+---
+
+Table 2 starts from a sample size and gives the probability. This appendix goes the other way: it starts from the probability wanted (for example, 95%) and gives the smallest sample size that reaches it. It uses the same formula as Appendix 1, turned around.
+
+### Symbols
+
+- $N$ = the population size: the number of question-answer pairs in the month ({{N}}).
+- $n$ = the sample size: the number of question-answer pairs reviewed in the month (the answer).
+- $c$ = how close the sample average needs to be to the population average, in points on the 0 to 2 scale (for example, {{C}}).
+- $\sigma$ (sigma) = the spread of the scores in the population; always set to 1, the worst case (Appendix 3).
+- $P$ = the probability wanted that the sample average is within $\pm\,c$ points of the population average (for example, {{P_PCT}}).
+- $\Phi$ = the area under the bell curve from the far left up to a number (Appendix 1).
+- $z$ = the number on the bell curve that matches $P$: the area up to $z$ is $(1 + P)/2$. In Excel, NORM.S.INV((1+P)/2).
+
+### Formula
+
+$$z \;=\; \Phi^{-1}\!\left(\frac{1 + P}{2}\right), \qquad n \;=\; \frac{z^2\,\sigma^2\,N}{c^2\,(N - 1) \;+\; z^2\,\sigma^2}$$
+
+Round $n$ **up** to the next whole number, so that the probability is at least $P$.
+
+### Worked example
+
+$N$ = {{N}}, $c$ = {{C}} points, $\sigma$ = 1, $P$ = {{P_PCT}}.
+
+**Step 1. Find $z$.** $\;\dfrac{1 + {{P}}}{2} = {{HALF}}$, so $z = \Phi^{-1}({{HALF}}) = {{Z}}$.
+
+**Step 2. Find $n$.**
+
+$$n = \frac{{{Z}}^2 \times 1^2 \times {{N_TEX}}}{{{C}}^2 \times ({{N_TEX}} - 1) + {{Z}}^2 \times 1^2} = \frac{{{TOP}}}{{{BOT1}} + {{BOT2}}} = {{N_EXACT}}$$
+
+**Step 3. Round up.** $\;{{N_EXACT}} \rightarrow$ **{{N_UP}} question-answer pairs**.
+
+**Check.** Putting the answer back into the formula in Appendix 1: a sample of {{N_UP}} gives a probability of {{P_UP}}, just above {{P_PCT}}, while {{N_DN}} gives {{P_DN}}, just below. So {{N_UP}} is the smallest sample that reaches {{P_PCT}}. In the same way, a probability of 97.5% needs {{N975}} question-answer pairs, the recommended sample size.
+
+### In Excel
+
+Type these into cells A1 to A7. Change A1 to A4 to try other combinations.
+
+**Table 5. Calculating the sample size needed in Excel**
+
+| Cell | Type this | What it is |
+|:--|:--|:--|
+| A1 | `{{N_RAW}}` | population size, $N$ |
+| A2 | `{{C}}` | how close, $c$ (points, not %) |
+| A3 | `1` | spread of the scores, $\sigma$ (always 1, the worst case) |
+| A4 | `{{P}}` | probability wanted, $P$ |
+| A5 | `=NORM.S.INV((1+A4)/2)` | $z$ (gives {{Z4}}) |
+| A6 | `=ROUNDUP(A5^2*A3^2*A1/(A2^2*(A1-1)+A5^2*A3^2),0)` | sample size needed, $n$ (gives {{N_UP}}) |
+| A7 | `=2*NORM.S.DIST(A2/A3*SQRT(A6*(A1-1)/(A1-A6)),TRUE)-1` | check: the probability with that sample (gives {{P_UP_DEC}}) |
+
+### Sample sizes for other combinations
+
+**Table 6. Smallest sample size needed, in a population of {{N}} question-answer pairs in a month ($\sigma$ = 1, the worst case)**
+
+{{TAB6}}
+
+Each cell is the smallest number of question-answer pairs to review so that, with the probability in that row, the sample average is within that column's $\pm\,c$ points of the population average. The bold cell is the worked example. Higher probabilities and smaller margins both need bigger samples; halving the margin needs roughly four times as many reviews.
+)---"
+
+vals <- list(
+  N = big(N), N_RAW = format(N, scientific = FALSE), N_TEX = sub(",", "{,}", big(N), fixed = TRUE),
+  C = sprintf("%.2f", c_main), P = format(P_main), P_PCT = gsub("\\.0%", "%", pct(P_main, 1)),
+  HALF = format((1 + P_main) / 2), Z = sprintf("%.2f", z), Z4 = sprintf("%.4f", z),
+  TOP = gsub(",", "{,}", big(round(top)), fixed = TRUE),
+  BOT1 = gsub(",", "{,}", big(round(bot1, 2)), fixed = TRUE), BOT2 = sprintf("%.4f", bot2),
+  N_EXACT = sprintf("%.1f", n_ex), N_UP = big(n_up), N_DN = big(n_up - 1),
+  P_UP = pct(P_up), P_DN = pct(P_dn), P_UP_DEC = sprintf("%.4f", P_up), N975 = big(n975),
+  TAB6 = tab6)
+
+txt <- template
+for (k in names(vals)) txt <- gsub(paste0("{{", k, "}}"), vals[[k]], txt, fixed = TRUE)
+if (grepl("{{", txt, fixed = TRUE)) stop("a placeholder was not filled in")
+
+# Word: a style file with lines between all table rows and columns, and plain black headings
+make_word_style <- function(out = file.path(tempdir(), "table_style.docx")) {
+  rmarkdown::find_pandoc()
+  pandoc <- tryCatch(rmarkdown::pandoc_exec(), error = function(e) Sys.which("pandoc"))
+  tmp <- tempfile("ref"); dir.create(tmp)
+  ref <- file.path(tmp, "ref.docx")
+  system2(pandoc, c("-o", shQuote(ref), "--print-default-data-file", "reference.docx"))
+  unzip(ref, exdir = file.path(tmp, "x"))
+  f  <- file.path(tmp, "x", "word", "styles.xml")
+  st <- rawToChar(readBin(f, "raw", file.size(f)))
+  line <- function(side) sprintf('<w:%s w:val="single" w:sz="6" w:space="0" w:color="808080"/>', side)
+  borders <- paste0("<w:tblBorders>", paste(sapply(c("top", "left", "bottom", "right", "insideH", "insideV"), line),
+                                            collapse = ""), "</w:tblBorders>")
+  margins_xml <- paste0('<w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="60" w:type="dxa"/>',
+                        '<w:bottom w:w="40" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>')
+  st2 <- sub('(?s)(w:styleId="Table">.*?)<w:tblCellMar>.*?</w:tblCellMar>',
+             paste0("\\1", borders, margins_xml), st, perl = TRUE)
+  if (identical(st2, st)) stop("table style not found")
+  m <- gregexpr('(?s)<w:style [^>]*w:styleId="(Heading[0-9]|Title|Subtitle)">.*?</w:style>', st2, perl = TRUE)
+  regmatches(st2, m) <- list(gsub(' w:theme(Color|Shade|Tint)="[^"]*"', "",
+                                  gsub('w:color w:val="[0-9A-Fa-f]{6}"', 'w:color w:val="000000"', regmatches(st2, m)[[1]])))
+  writeBin(charToRaw(st2), f)
+  zip::zip(normalizePath(out, mustWork = FALSE),
+           files = list.files(file.path(tmp, "x"), recursive = TRUE, all.files = TRUE), root = file.path(tmp, "x"))
+  out
+}
+word_style <- tryCatch(make_word_style(), error = function(e) NULL)
+
+writeLines(enc2utf8(txt), "appendix5.Rmd", useBytes = TRUE)
+opts <- if (is.null(word_style)) list() else list(reference_docx = word_style)
+rmarkdown::render("appendix5.Rmd", output_format = "word_document", output_options = opts, envir = new.env())
+message("Done. Files are in: ", getwd())
