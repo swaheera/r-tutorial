@@ -1,0 +1,315 @@
+# #############################################################
+# EXCEL CALCULATOR (Step 1 and Step 2 on one sheet) + APPENDIX 5 (Word)
+#
+# Copy, paste and run. It saves three files in the working directory (getwd()):
+#   sample_size_calculator.xlsx   (Excel, one sheet: Step 1 sample size, Step 2 results)
+#   appendix5.Rmd                 (the text of the appendix, for reference)
+#   appendix5.docx                (the Word document)
+# Needs the packages openxlsx, rmarkdown and zip (installed below if missing).
+# The spread of the scores is always 1 (the worst case); the 1 is written into the formulas.
+# #############################################################
+
+for (p in c("openxlsx", "rmarkdown", "zip")) if (!requireNamespace(p, quietly = TRUE)) install.packages(p)
+
+
+# #############################################################
+# INPUTS
+# #############################################################
+N       <- 100000                             # question-answer pairs in a month
+c_main  <- 0.10                               # how close (points on the 0 to 2 scale)
+P_main  <- 0.95                               # probability wanted
+counts  <- c(75, 150, 275)                    # Step 2 example: how many in the sample scored 0, 1 and 2
+P_list  <- c(0.90, 0.95, 0.975, 0.99)         # rows of Table 6
+c_list  <- c(0.05, 0.10, 0.15, 0.20, 0.25)    # columns of Tables 6 and 7
+n_rows  <- c(100, 150, 200, 250, 500, 750, 1000, 1500, 2000)   # rows of Table 7 (as in Table 2 of the report)
+
+# the formulas (spread of the scores = 1)
+q_of <- function(P) qnorm((1 + P) / 2)                                      # Phi^-1((1 + P) / 2)
+n_of <- function(P, c, N) { q <- q_of(P); q^2 * 1^2 * N / (c^2 * (N - 1) + q^2 * 1^2) }   # exact n
+P_of <- function(n, c, N) 2 * pnorm(c / 1 * sqrt(n * (N - 1) / (N - n))) - 1             # n -> P
+
+
+# #############################################################
+# PART 1. THE EXCEL FILE (one sheet: Step 1 at the top, Step 2 below)
+# #############################################################
+make_calculator <- function(file = "sample_size_calculator.xlsx", N0 = N, c0 = c_main, P0 = P_main, k0 = counts) {
+  wb <- openxlsx::createWorkbook()
+  ws <- "Calculator"
+  openxlsx::addWorksheet(wb, ws, gridLines = FALSE)
+  openxlsx::modifyBaseFont(wb, fontSize = 11, fontName = "Calibri")
+  openxlsx::setColWidths(wb, ws, cols = 1:2, widths = c(48, 16))
+
+  st     <- function(...) openxlsx::createStyle(fontName = "Calibri", ...)
+  title  <- st(fontSize = 14, textDecoration = "bold")
+  head   <- st(fontSize = 12, textDecoration = "bold", border = "bottom", borderStyle = "thin")
+  small  <- st(fontSize = 9, textDecoration = "italic", wrapText = TRUE, valign = "top")
+  label  <- st(valign = "center")
+  input  <- function(fmt) st(numFmt = fmt, halign = "right", valign = "center", indent = 1,
+                             border = "TopBottomLeftRight", borderStyle = "thin")
+  calc   <- function(fmt) st(numFmt = fmt, halign = "right", valign = "center", indent = 1)
+  outlab <- st(textDecoration = "bold", valign = "center", border = "top", borderStyle = "thin")
+  outval <- function(fmt) st(fontSize = 14, textDecoration = "bold", numFmt = fmt, halign = "right",
+                             valign = "center", indent = 1, border = "top", borderStyle = "thin")
+  put  <- function(x, r, c, style = NULL) {
+    openxlsx::writeData(wb, ws, x, startRow = r, startCol = c)
+    if (!is.null(style)) openxlsx::addStyle(wb, ws, style, rows = r, cols = c)
+  }
+  putf <- function(f, r, c, style) {
+    openxlsx::writeFormula(wb, ws, f, startRow = r, startCol = c)
+    openxlsx::addStyle(wb, ws, style, rows = r, cols = c)
+  }
+  wide <- function(x, r, style, h, formula = FALSE) {      # text across both columns
+    if (formula) openxlsx::writeFormula(wb, ws, x, startRow = r, startCol = 1) else put(x, r, 1)
+    openxlsx::mergeCells(wb, ws, cols = 1:2, rows = r)
+    openxlsx::addStyle(wb, ws, style, rows = r, cols = 1:2, gridExpand = TRUE)
+    openxlsx::setRowHeights(wb, ws, rows = r, heights = h)
+  }
+
+  # title
+  put("Monthly review calculator", 1, 1, title)
+  wide("Write in the boxes. Step 1 is done before the month's reviews, Step 2 after them.", 2, small, 16)
+
+  # ---------------- Step 1 (rows 4 to 11) ----------------
+  put("Step 1. Determine how many answers to review", 4, 1, head); openxlsx::addStyle(wb, ws, head, rows = 4, cols = 2)
+  wide(paste("Write the number of questions asked this month, how close the sample average needs to be,",
+             "and how often. The result is how many answers to pick at random and review."), 5, small, 28)
+  lab1 <- c("Questions asked this month (population)",
+            "Plus or minus, in points (0 to 2 scale)",
+            "How often the sample average is within it")
+  fmt1 <- c("#,##0", "0.00", "0.0%")
+  for (i in 1:3) { put(lab1[i], 5 + i, 1, label); put(c(N0, c0, P0)[i], 5 + i, 2, input(fmt1[i])) }
+  openxlsx::setRowHeights(wb, ws, rows = 6:8, heights = 20)
+  openxlsx::dataValidation(wb, ws, cols = 2, rows = 6, type = "whole",   operator = "greaterThan", value = 1)
+  openxlsx::dataValidation(wb, ws, cols = 2, rows = 7, type = "decimal", operator = "between", value = c(0.001, 2))
+  openxlsx::dataValidation(wb, ws, cols = 2, rows = 8, type = "decimal", operator = "between", value = c(0.5, 0.9999))
+  # the 1 is the largest possible spread of the scores (the worst case)
+  put("Answers to review this month", 10, 1, outlab)
+  putf(paste0('IF(AND(ISNUMBER(B6),ISNUMBER(B7),ISNUMBER(B8),B6>1,B7>0,B8>0,B8<1),',
+              'MIN(B6,ROUNDUP(_xlfn.NORM.S.INV((1+B8)/2)^2*1^2*B6/(B7^2*(B6-1)+_xlfn.NORM.S.INV((1+B8)/2)^2*1^2),0)),',
+              '"Check inputs")'), 10, 2, outval("#,##0"))
+  openxlsx::setRowHeights(wb, ws, rows = 10, heights = 26)
+  wide(paste("Answers must be picked at random. The result holds whatever the month's answers are like",
+             "(it assumes the largest possible spread of scores)."), 11, small, 28)
+
+  # ---------------- Step 2 (rows 13 to 21) ----------------
+  put("Step 2. Calculate the month's result", 13, 1, head); openxlsx::addStyle(wb, ws, head, rows = 13, cols = 2)
+  wide(paste("Once the sample has been selected and the reviews are finished, write how many of the",
+             "reviewed answers scored 0, 1 and 2."), 14, small, 28)
+  lab2 <- c("Number scored 0 (poor)", "Number scored 1 (partly good)", "Number scored 2 (good)")
+  for (i in 1:3) { put(lab2[i], 14 + i, 1, label); put(k0[i], 14 + i, 2, input("#,##0")) }
+  openxlsx::setRowHeights(wb, ws, rows = 15:17, heights = 20)
+  for (r in 15:17) openxlsx::dataValidation(wb, ws, cols = 2, rows = r, type = "whole", operator = "greaterThanOrEqual", value = 0)
+
+  # n = SUM(B15:B17); average = (0 x k0 + 1 x k1 + 2 x k2) / n
+  # uncertainty = 1.96 x sqrt(s^2 / n x (N - n) / (N - 1)), with s^2 = [(0 x k0 + 1 x k1 + 4 x k2) - n x average^2] / (n - 1)
+  ok <- "AND(COUNT(B15:B17)=3,SUM(B15:B17)>1,ISNUMBER(B6),SUM(B15:B17)<B6)"
+  put("Average score", 19, 1, outlab)
+  putf(paste0("IF(", ok, ",(0*B15+1*B16+2*B17)/SUM(B15:B17),\"Check inputs\")"), 19, 2, outval("0.00"))
+  put("Plus or minus (uncertainty, 95%)", 20, 1, st(textDecoration = "bold", valign = "center"))
+  putf(paste0("IF(", ok, ",1.96*SQRT(((0*B15+1*B16+4*B17)-SUM(B15:B17)*B19^2)/(SUM(B15:B17)-1)",
+              "/SUM(B15:B17)*(B6-SUM(B15:B17))/(B6-1)),\"\")"), 20, 2,
+       st(fontSize = 14, textDecoration = "bold", numFmt = "0.00", halign = "right", valign = "center", indent = 1))
+  openxlsx::setRowHeights(wb, ws, rows = 19:20, heights = 26)
+  wide("Report the result as: average \u00b1 uncertainty, for example 1.40 \u00b1 0.06 points.", 21, small, 16)
+
+  openxlsx::pageSetup(wb, ws, orientation = "portrait", fitToWidth = TRUE, fitToHeight = TRUE)
+  openxlsx::saveWorkbook(wb, file, overwrite = TRUE)
+  invisible(file)
+}
+make_calculator()
+
+
+# #############################################################
+# PART 2. APPENDIX 5 (Word)
+# #############################################################
+
+# ---- worked example (the bell-curve value is shown to 2 decimals, so every shown step adds up) ----
+half <- (1 + P_main) / 2
+q    <- round(q_of(P_main), 2)
+top  <- q^2 * 1^2 * N
+bot1 <- c_main^2 * (N - 1)
+bot2 <- q^2 * 1^2
+n_ex <- top / (bot1 + bot2)
+n_up <- ceiling(n_of(P_main, c_main, N))
+P_up <- P_of(n_up, c_main, N)
+P_dn <- P_of(n_up - 1, c_main, N)
+n975 <- ceiling(n_of(0.975, c_main, N))
+
+big <- function(x) format(x, big.mark = ",", scientific = FALSE, trim = TRUE)
+tex <- function(x) gsub(",", "{,}", x, fixed = TRUE)
+pct <- function(x, d = 2) sprintf(paste0("%.", d, "f%%"), 100 * x)
+pct_short <- function(x) gsub("\\.0%", "%", pct(x, 1))
+
+# ---- Table 6: smallest sample size for each probability and each value of c ----
+tab6 <- paste0("| Probability wanted | ", paste(sprintf("$\\pm$ %.2f points", c_list), collapse = " | "), " |\n",
+               "|:--|", paste(rep(":--:", length(c_list)), collapse = "|"), "|\n")
+for (P in P_list) {
+  ns <- sapply(c_list, function(cc) big(ceiling(n_of(P, cc, N))))
+  ns <- ifelse(P == P_main & c_list == c_main, paste0("**", ns, "**"), ns)
+  tab6 <- paste0(tab6, "| ", pct_short(P), " | ", paste(ns, collapse = " | "), " |\n")
+}
+
+# ---- Table 7: the same as Table 2 of the report (a real Word table, no colours) ----
+table7_xml <- function() {
+  esc  <- function(t) gsub(">", "&gt;", gsub("<", "&lt;", gsub("&", "&amp;", t, fixed = TRUE), fixed = TRUE), fixed = TRUE)
+  para <- function(lines, bold = FALSE, sz = 18) {
+    runs <- vapply(seq_along(lines), function(k)
+      paste0(if (k > 1) "<w:r><w:br/></w:r>" else "", "<w:r><w:rPr>", if (bold) "<w:b/>" else "",
+             sprintf('<w:sz w:val="%d"/><w:szCs w:val="%d"/>', sz, sz),
+             '</w:rPr><w:t xml:space="preserve">', esc(lines[k]), "</w:t></w:r>"), "")
+    paste0('<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/><w:jc w:val="center"/></w:pPr>',
+           paste(runs, collapse = ""), "</w:p>")
+  }
+  cell <- function(w, lines, bold = FALSE, sz = 18)
+    paste0(sprintf('<w:tc><w:tcPr><w:tcW w:w="%d" w:type="dxa"/><w:vAlign w:val="center"/></w:tcPr>', w),
+           para(lines, bold, sz), "</w:tc>")
+  w0 <- 2250; w <- 1500
+  line <- function(side) sprintf('<w:%s w:val="single" w:sz="6" w:space="0" w:color="808080"/>', side)
+  out <- paste0('<w:tbl><w:tblPr>', sprintf('<w:tblW w:w="%d" w:type="dxa"/>', w0 + length(c_list) * w),
+                '<w:jc w:val="center"/><w:tblBorders>',
+                paste(sapply(c("top", "left", "bottom", "right", "insideH", "insideV"), line), collapse = ""),
+                '</w:tblBorders><w:tblLayout w:type="fixed"/>',
+                '<w:tblCellMar><w:top w:w="50" w:type="dxa"/><w:left w:w="60" w:type="dxa"/>',
+                '<w:bottom w:w="50" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar></w:tblPr>',
+                '<w:tblGrid>', sprintf('<w:gridCol w:w="%d"/>', w0),
+                paste(rep(sprintf('<w:gridCol w:w="%d"/>', w), length(c_list)), collapse = ""), '</w:tblGrid>')
+  hdr <- cell(w0, c(sprintf("If %s questions are", big(N)), "asked in a month (the", "population) and a",
+                    "sample of\u2026"), TRUE, 16)
+  for (cc in c_list) hdr <- paste0(hdr, cell(w, c("\u2026the sample", "average is within",
+                                                  sprintf("\u00b1 %.2f points of the", cc), "population average"), TRUE, 16))
+  out <- paste0(out, "<w:tr><w:trPr><w:tblHeader/></w:trPr>", hdr, "</w:tr>")
+  first_ok <- sapply(c_list, function(cc) { ok <- n_rows[P_of(n_rows, cc, N) >= P_main]; if (length(ok)) min(ok) else NA })
+  for (n in n_rows) {
+    row <- cell(w0, c(paste(big(n), "question-answer"), "pairs reviewed"))
+    for (j in seq_along(c_list)) {
+      p     <- P_of(n, c_list[j], N)
+      first <- !is.na(first_ok[j]) && n == first_ok[j]
+      row   <- paste0(row, cell(w, if (p > 0.999) ">99.9%" else sprintf("%.1f%%", 100 * p), first))
+    }
+    out <- paste0(out, "<w:tr><w:trPr><w:cantSplit/></w:trPr>", row, "</w:tr>")
+  }
+  paste0(out, "</w:tbl>")
+}
+table7 <- paste0("```{=openxml}\n", table7_xml(), "\n```")
+
+# ---- the text ----
+template <- r"---(---
+title: "Appendix 5: the sample size needed for a chosen probability"
+output: word_document
+---
+
+Table 2 starts from a sample size and gives the probability. This appendix goes the other way: it starts from the probability wanted (for example, 95%) and gives the smallest sample size that reaches it. It is the formula in Appendix 1, turned around.
+
+### Symbols
+
+- $N$ = the population size: the number of question-answer pairs in the month ({{N}}).
+- $n$ = the sample size: the number of question-answer pairs reviewed in the month (the answer).
+- $c$ = how close the sample average needs to be to the population average, in points on the 0 to 2 scale (for example, {{C}}).
+- $P$ = the probability wanted that the sample average is within $\pm\,c$ points of the population average (for example, {{P_PCT}}).
+- $\Phi$ = the area under the bell curve from the far left up to a number (Appendix 1).
+- $\Phi^{-1}$ = the opposite of $\Phi$: the number on the bell curve that has a given area to its left. In Excel, NORM.S.INV.
+
+### Formula
+
+$$n \;=\; \frac{\Big[\Phi^{-1}\!\Big(\dfrac{1 + P}{2}\Big)\Big]^2 \times 1^2 \times N}{c^2\,(N - 1) \;+\; \Big[\Phi^{-1}\!\Big(\dfrac{1 + P}{2}\Big)\Big]^2 \times 1^2}$$
+
+Round $n$ **up** to the next whole number, so that the probability is at least $P$. The 1 is the largest possible spread of the scores (the worst case), as in Table 2.
+
+Why $(1 + P)/2$: the probability $P$ is the area in the middle of the bell curve. The area left over, $1 - P$, is split equally between the two ends, so the area to the left of the upper edge of the middle part is $P + (1 - P)/2 = (1 + P)/2$. For $P$ = 95%, that is 0.975.
+
+### Worked example
+
+$N$ = {{N}}, $c$ = {{C}} points, $P$ = {{P_PCT}}.
+
+**Step 1. Find the value from the bell curve.** $\;\dfrac{1 + {{P}}}{2} = {{HALF}}$, and $\Phi^{-1}({{HALF}}) = {{Q}}$.
+
+**Step 2. Put everything into the formula.**
+
+$$n = \frac{{{Q}}^2 \times 1^2 \times {{N_TEX}}}{{{C}}^2 \times ({{N_TEX}} - 1) + {{Q}}^2 \times 1^2} = \frac{{{TOP}}}{{{BOT1}} + {{BOT2}}} = {{N_EXACT}}$$
+
+**Step 3. Round up.** $\;{{N_EXACT}} \rightarrow$ **{{N_UP}} question-answer pairs**.
+
+**Check.** Putting the answer back into the formula in Appendix 1: a sample of {{N_UP}} gives a probability of {{P_UP}}, just above {{P_PCT}}, while {{N_DN}} gives {{P_DN}}, just below. So {{N_UP}} is the smallest sample that reaches {{P_PCT}}. In the same way, a probability of 97.5% needs {{N975}} question-answer pairs, the recommended sample size.
+
+### In Excel
+
+The file sample_size_calculator.xlsx, made by the same R code, has two parts on one sheet:
+
+- **Step 1** (before the reviews): type the population, the plus or minus and the probability; it gives the number of question-answer pairs to review.
+- **Step 2** (after the reviews): type how many of the reviewed answers scored 0, 1 and 2; it gives the average score and its uncertainty (the plus or minus, at 95%), using the formulas in Appendix 2.
+
+To do Step 1 by hand in any spreadsheet, type these into cells A1 to A4, and change A1 to A3 to try other combinations.
+
+**Table 5. Calculating the sample size needed in Excel**
+
+| Cell | Type this | What it is |
+|:--|:--|:--|
+| A1 | `{{N_RAW}}` | population size, $N$ |
+| A2 | `{{C}}` | how close, $c$ (points, not %) |
+| A3 | `{{P}}` | probability wanted, $P$ |
+| A4 | `=ROUNDUP(NORM.S.INV((1+A3)/2)^2*1^2*A1/(A2^2*(A1-1)+NORM.S.INV((1+A3)/2)^2*1^2),0)` | sample size needed, $n$ (gives {{N_UP}}) |
+
+### Sample sizes for other combinations
+
+**Table 6. Smallest sample size needed, in a population of {{N}} question-answer pairs in a month**
+
+{{TAB6}}
+
+Each cell is the smallest number of question-answer pairs to review so that, with the probability in that row, the sample average is within that column's $\pm\,c$ points of the population average. The bold cell is the worked example. Higher probabilities and smaller margins both need bigger samples; halving the margin needs roughly four times as many reviews.
+
+### The probability for each sample size
+
+Table 7 goes back the other way: it is Table 2 again, giving the probability for each sample size. The two tables agree: for example, Table 6 shows that {{P_PCT}} needs {{N_UP}} question-answer pairs, and Table 7 shows that 250 is not enough and 500 is more than enough.
+
+**Table 7. In a population of {{N}} question-answer pairs in a month (each answer scored 0, 1 or 2, where 2 is best and 0 is worst), how often is the sample average "close enough"?** ($\pm$ values are points on the 0 to 2 rating scale, not percentage points.)
+
+{{TAB7}}
+
+In bold: the first sample size in each column that reaches {{P_PCT}}.
+)---"
+
+vals <- list(
+  N = big(N), N_RAW = format(N, scientific = FALSE), N_TEX = tex(big(N)),
+  C = sprintf("%.2f", c_main), P = format(P_main), P_PCT = pct_short(P_main),
+  HALF = format(half), Q = sprintf("%.2f", q),
+  TOP = tex(big(round(top))), BOT1 = tex(big(round(bot1, 2))), BOT2 = sprintf("%.4f", bot2),
+  N_EXACT = sprintf("%.1f", n_ex), N_UP = big(n_up), N_DN = big(n_up - 1),
+  P_UP = pct(P_up), P_DN = pct(P_dn), N975 = big(n975),
+  TAB6 = tab6, TAB7 = table7)
+
+txt <- template
+for (k in names(vals)) txt <- gsub(paste0("{{", k, "}}"), vals[[k]], txt, fixed = TRUE)
+if (grepl("{{", txt, fixed = TRUE)) stop("a placeholder was not filled in")
+
+# Word: a style file with lines between all table rows and columns, and plain black headings
+make_word_style <- function(out = file.path(tempdir(), "table_style.docx")) {
+  rmarkdown::find_pandoc()
+  pandoc <- tryCatch(rmarkdown::pandoc_exec(), error = function(e) Sys.which("pandoc"))
+  tmp <- tempfile("ref"); dir.create(tmp)
+  ref <- file.path(tmp, "ref.docx")
+  system2(pandoc, c("-o", shQuote(ref), "--print-default-data-file", "reference.docx"))
+  unzip(ref, exdir = file.path(tmp, "x"))
+  f  <- file.path(tmp, "x", "word", "styles.xml")
+  st <- rawToChar(readBin(f, "raw", file.size(f)))
+  line <- function(side) sprintf('<w:%s w:val="single" w:sz="6" w:space="0" w:color="808080"/>', side)
+  borders <- paste0("<w:tblBorders>", paste(sapply(c("top", "left", "bottom", "right", "insideH", "insideV"), line),
+                                            collapse = ""), "</w:tblBorders>")
+  margins_xml <- paste0('<w:tblCellMar><w:top w:w="40" w:type="dxa"/><w:left w:w="60" w:type="dxa"/>',
+                        '<w:bottom w:w="40" w:type="dxa"/><w:right w:w="60" w:type="dxa"/></w:tblCellMar>')
+  st2 <- sub('(?s)(w:styleId="Table">.*?)<w:tblCellMar>.*?</w:tblCellMar>',
+             paste0("\\1", borders, margins_xml), st, perl = TRUE)
+  if (identical(st2, st)) stop("table style not found")
+  m <- gregexpr('(?s)<w:style [^>]*w:styleId="(Heading[0-9]|Title|Subtitle)">.*?</w:style>', st2, perl = TRUE)
+  regmatches(st2, m) <- list(gsub(' w:theme(Color|Shade|Tint)="[^"]*"', "",
+                                  gsub('w:color w:val="[0-9A-Fa-f]{6}"', 'w:color w:val="000000"', regmatches(st2, m)[[1]])))
+  writeBin(charToRaw(st2), f)
+  zip::zip(normalizePath(out, mustWork = FALSE),
+           files = list.files(file.path(tmp, "x"), recursive = TRUE, all.files = TRUE), root = file.path(tmp, "x"))
+  out
+}
+word_style <- tryCatch(make_word_style(), error = function(e) NULL)
+
+writeLines(enc2utf8(txt), "appendix5.Rmd", useBytes = TRUE)
+opts <- if (is.null(word_style)) list() else list(reference_docx = word_style)
+rmarkdown::render("appendix5.Rmd", output_format = "word_document", output_options = opts, envir = new.env())
+message("Done. Files are in: ", getwd())
